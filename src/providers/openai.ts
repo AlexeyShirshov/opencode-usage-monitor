@@ -37,7 +37,7 @@ const statusProvider = createStatusProvider("openai", "OpenAI");
 export type OpenAIOptions = Readonly<{
 	show_resets: boolean;
 	show_reset_expiry: boolean;
-	web_token_file: boolean;
+	web_session_file: boolean;
 }>;
 
 type RateWindow = {
@@ -104,7 +104,7 @@ async function fetchOpenAIUsage(
 	}
 	if (context.credential.variant !== "openai")
 		return statusProvider("error", "invalid credential variant");
-	const webToken = context.options.web_token_file ? readWebToken() : undefined;
+	const webToken = context.options.web_session_file ? readWebToken() : undefined;
 	if (webToken) return fetchOpenAIUsageWithWebToken(webToken, context);
 	const accountId = context.credential.metadata?.accountId;
 	const type = context.credential.metadata?.type;
@@ -238,7 +238,7 @@ function resolveLegacyOpenAIContext(
 		};
 	return {
 		ok: true as const,
-		options: { show_resets: true, show_reset_expiry: false, web_token_file: false },
+		options: { show_resets: true, show_reset_expiry: false, web_session_file: false },
 		fetchContext: {
 			credential: {
 				secret: credential.token,
@@ -262,7 +262,7 @@ function parseOpenAIOptions(input: unknown): ValidationResult<OpenAIOptions> {
 		return invalidOptions("options", "options must be an object");
 	}
 	const options = input as Record<string, unknown>;
-	const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_token_file"]);
+	const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_session_file"]);
 	const unknownKey = Object.keys(options).find((key) => !allowedKeys.has(key));
 	if (unknownKey) return invalidOptions(unknownKey, "unknown option");
 	if (options.show_resets !== undefined && typeof options.show_resets !== "boolean") {
@@ -275,17 +275,17 @@ function parseOpenAIOptions(input: unknown): ValidationResult<OpenAIOptions> {
 		return invalidOptions("show_reset_expiry", "must be a boolean");
 	}
 	if (
-		options.web_token_file !== undefined &&
-		typeof options.web_token_file !== "boolean"
+		options.web_session_file !== undefined &&
+		typeof options.web_session_file !== "boolean"
 	) {
-		return invalidOptions("web_token_file", "must be a boolean");
+		return invalidOptions("web_session_file", "must be a boolean");
 	}
 	return {
 		ok: true,
 		value: Object.freeze({
 			show_resets: options.show_resets ?? true,
 			show_reset_expiry: options.show_reset_expiry ?? false,
-			web_token_file: options.web_token_file ?? false,
+			web_session_file: options.web_session_file ?? false,
 		}),
 	};
 }

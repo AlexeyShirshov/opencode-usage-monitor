@@ -2784,7 +2784,7 @@ async function fetchOpenAIUsage(context) {
   }
   if (context.credential.variant !== "openai")
     return statusProvider2("error", "invalid credential variant");
-  const webToken = context.options.web_token_file ? readWebToken() : undefined;
+  const webToken = context.options.web_session_file ? readWebToken() : undefined;
   if (webToken)
     return fetchOpenAIUsageWithWebToken(webToken, context);
   const accountId = context.credential.metadata?.accountId;
@@ -2877,7 +2877,7 @@ function resolveLegacyOpenAIContext(context, signal) {
     };
   return {
     ok: true,
-    options: { show_resets: true, show_reset_expiry: false, web_token_file: false },
+    options: { show_resets: true, show_reset_expiry: false, web_session_file: false },
     fetchContext: {
       credential: {
         secret: credential.token,
@@ -2900,7 +2900,7 @@ function parseOpenAIOptions(input) {
     return invalidOptions2("options", "options must be an object");
   }
   const options = input;
-  const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_token_file"]);
+  const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_session_file"]);
   const unknownKey = Object.keys(options).find((key) => !allowedKeys.has(key));
   if (unknownKey)
     return invalidOptions2(unknownKey, "unknown option");
@@ -2910,15 +2910,15 @@ function parseOpenAIOptions(input) {
   if (options.show_reset_expiry !== undefined && typeof options.show_reset_expiry !== "boolean") {
     return invalidOptions2("show_reset_expiry", "must be a boolean");
   }
-  if (options.web_token_file !== undefined && typeof options.web_token_file !== "boolean") {
-    return invalidOptions2("web_token_file", "must be a boolean");
+  if (options.web_session_file !== undefined && typeof options.web_session_file !== "boolean") {
+    return invalidOptions2("web_session_file", "must be a boolean");
   }
   return {
     ok: true,
     value: Object.freeze({
       show_resets: options.show_resets ?? true,
       show_reset_expiry: options.show_reset_expiry ?? false,
-      web_token_file: options.web_token_file ?? false
+      web_session_file: options.web_session_file ?? false
     })
   };
 }
