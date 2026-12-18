@@ -130,7 +130,7 @@ export function windowValue(window: StandardUsageWindow): string {
       : undefined;
   let main: string;
   if (percent !== undefined && window.usage?.kind === "percent") {
-    main = `${limitGlyph}${mainBase}`.padStart(5);
+    main = `${limitGlyph}${mainBase.padStart(4)}`;
   } else {
     main = limitGlyph ? `${limitGlyph} ${mainBase}` : mainBase;
   }

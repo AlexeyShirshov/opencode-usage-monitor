@@ -234,7 +234,7 @@ function formatMetric(
 		suffixBudget > 0 && suffix !== undefined
 			? truncateTo(suffix, suffixBudget)
 			: undefined;
-	const valueStart = 3 + labelWidth;
+	const valueStart = 5 + labelWidth;
 	let glyphIndex = -1;
 	for (
 		let i = valueStart;

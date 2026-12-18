@@ -564,7 +564,7 @@ function metricLabelWidth(metrics) {
 }
 function formatMetricLine(label, value, labelWidth, totalWidth) {
   const safeLabel = padRight(label, labelWidth);
-  return truncateSmart(`  ${safeLabel} ${sanitizeLine(value)}`, totalWidth);
+  return truncateSmart(`    ${safeLabel} ${sanitizeLine(value)}`, totalWidth);
 }
 function formatProviderTitleLine(title, collapsed, summary, width) {
   const indicator = collapsed ? "\u25B6" : "\u25BC";
@@ -696,7 +696,7 @@ function windowValue(window) {
   const suffix = reset !== undefined && reset.length > 0 ? timeGlyph ? `${timeGlyph} ${reset}` : `  ${reset}` : undefined;
   let main;
   if (percent !== undefined && window.usage?.kind === "percent") {
-    main = `${limitGlyph}${mainBase}`.padStart(5);
+    main = `${limitGlyph}${mainBase.padStart(4)}`;
   } else {
     main = limitGlyph ? `${limitGlyph} ${mainBase}` : mainBase;
   }
@@ -873,7 +873,7 @@ function formatMetric(metric, labelWidth, width) {
   const text = formatMetricLine(metric.label, main, labelWidth, width);
   const suffixBudget = suffix === undefined ? 0 : Math.max(0, width - text.length - 3);
   const visibleSuffix = suffixBudget > 0 && suffix !== undefined ? truncateTo(suffix, suffixBudget) : undefined;
-  const valueStart = 3 + labelWidth;
+  const valueStart = 5 + labelWidth;
   let glyphIndex = -1;
   for (let i = valueStart;i < Math.min(text.length, valueStart + 6); i++) {
     const ch = text[i];

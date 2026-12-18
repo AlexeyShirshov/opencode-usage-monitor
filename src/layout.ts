@@ -130,7 +130,7 @@ export function metricLabelWidth(metrics: Pick<UsageMetric, "label">[]): number 
 /** Format a metric line: "    label      value" */
 export function formatMetricLine(label: string, value: string, labelWidth: number, totalWidth: number): string {
   const safeLabel = padRight(label, labelWidth);
-  return truncateSmart(`  ${safeLabel} ${sanitizeLine(value)}`, totalWidth);
+  return truncateSmart(`    ${safeLabel} ${sanitizeLine(value)}`, totalWidth);
 }
 
 /** Select top N metrics by priority for compact display */

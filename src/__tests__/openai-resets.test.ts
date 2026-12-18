@@ -67,7 +67,7 @@ describe("OpenAI Codex reset credits", () => {
 			"https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
 		]);
 		expect(resetLine).toMatchObject({
-			text: "  resets 2",
+			text: "    resets 2",
 			suffix: "expires 5d",
 			severity: "normal",
 		});
