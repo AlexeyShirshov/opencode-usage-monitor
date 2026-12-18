@@ -138,12 +138,10 @@ export function formatLastOk(
 	if (view.stale !== true && view.status !== "stale" && view.status !== "error")
 		return undefined;
 	if (view.fetchedAt === undefined) return undefined;
-	const age = formatAge(view.fetchedAt);
-	if (age === "now") return undefined;
 	return {
 		text: formatMetricLine(
 			"last ok",
-			age,
+			formatAge(view.fetchedAt),
 			metricLabelWidth([{ label: "last ok" }]),
 			width,
 		),

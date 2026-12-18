@@ -502,13 +502,19 @@ function formatHeaderLine(left, right, width) {
   const padding = " ".repeat(Math.max(0, normalizedWidth - safeLeft.length - rightLine.length));
   return `${safeLeft}${padding}${rightLine}`;
 }
+function formatClockTime(timestampMs) {
+  const date = new Date(timestampMs);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
 function formatAge(timestampMs, nowMs = Date.now()) {
   const diffMs = nowMs - timestampMs;
   if (diffMs < 0)
-    return "now";
+    return formatClockTime(timestampMs);
   const seconds = Math.floor(diffMs / 1000);
   if (seconds < 60)
-    return "now";
+    return formatClockTime(timestampMs);
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60)
     return `${minutes}m`;
@@ -522,7 +528,7 @@ function formatReset(resetAtMs, nowMs = Date.now()) {
     return "";
   const diffMs = resetAtMs - nowMs;
   if (diffMs <= 0)
-    return "reset now";
+    return `reset ${formatClockTime(resetAtMs)}`;
   const minutes = Math.floor(diffMs / 60000);
   if (minutes < 60)
     return `reset ${minutes}m`;
@@ -2669,10 +2675,51 @@ function parseAmount(value) {
   return;
 }
 
-// src/providers/openai.ts
-import { readFileSync } from "fs";
+// src/web-token.ts
+import { chmodSync as chmodSync2, readFileSync, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir3 } from "os";
 import { join as join2 } from "path";
+function webTokenPath() {
+  return process.env.USAGE_MONITOR_WEB_TOKEN_PATH ?? join2(homedir3(), ".config/opencode/usage-monitor-web-token.txt");
+}
+function readWebToken(path = webTokenPath()) {
+  try {
+    const token = readFileSync(path, "utf8").trim();
+    return token.length > 0 ? token : undefined;
+  } catch {
+    return;
+  }
+}
+function validateWebToken(token) {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
+    throw new Error("web token is not a JWT");
+  }
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    throw new Error("web token payload is not valid JSON");
+  }
+  const exp = claims && typeof claims === "object" ? claims.exp : undefined;
+  if (typeof exp !== "number" || !Number.isFinite(exp)) {
+    throw new Error("web token has no expiry claim");
+  }
+  if (exp * 1000 <= Date.now()) {
+    throw new Error("web token is expired");
+  }
+  return exp * 1000;
+}
+function writeWebToken(token, path = webTokenPath()) {
+  const trimmed = token.trim();
+  const expiresAtMs = validateWebToken(trimmed);
+  writeFileSync2(path, `${trimmed}
+`, { mode: 384 });
+  try {
+    chmodSync2(path, 384);
+  } catch {}
+  return expiresAtMs;
+}
 
 // src/views/openai-view.ts
 function openAIProviderToView(provider) {
@@ -2697,12 +2744,11 @@ function openAIProviderToView(provider) {
 // src/providers/openai.ts
 var OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 var OPENAI_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
-var statusProvider2 = createStatusProvider("openai", "openai");
-var WEB_TOKEN_PATH = join2(homedir3(), ".config/opencode/usage-monitor-web-token.txt");
+var statusProvider2 = createStatusProvider("openai", "OpenAI");
 var openaiProviderDefinition = defineProvider({
   metadata: {
     id: "openai",
-    displayName: "openai",
+    displayName: "OpenAI",
     catalogOrder: 10,
     officialApi: {
       baseUrls: ["https://chatgpt.com"],
@@ -2738,7 +2784,7 @@ async function fetchOpenAIUsage(context) {
   }
   if (context.credential.variant !== "openai")
     return statusProvider2("error", "invalid credential variant");
-  const webToken = readWebToken();
+  const webToken = context.options.web_token_file ? readWebToken() : undefined;
   if (webToken)
     return fetchOpenAIUsageWithWebToken(webToken, context);
   const accountId = context.credential.metadata?.accountId;
@@ -2770,14 +2816,6 @@ async function fetchOpenAIUsage(context) {
     return statusProvider2("error", message);
   } finally {
     controller.dispose();
-  }
-}
-function readWebToken() {
-  try {
-    const token = readFileSync(WEB_TOKEN_PATH, "utf8").trim();
-    return token.length > 0 ? token : undefined;
-  } catch {
-    return;
   }
 }
 async function fetchOpenAIUsageWithWebToken(secret, context) {
@@ -2839,7 +2877,7 @@ function resolveLegacyOpenAIContext(context, signal) {
     };
   return {
     ok: true,
-    options: { show_resets: true, show_reset_expiry: false },
+    options: { show_resets: true, show_reset_expiry: false, web_token_file: false },
     fetchContext: {
       credential: {
         secret: credential.token,
@@ -2862,7 +2900,7 @@ function parseOpenAIOptions(input) {
     return invalidOptions2("options", "options must be an object");
   }
   const options = input;
-  const allowedKeys = new Set(["show_resets", "show_reset_expiry"]);
+  const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_token_file"]);
   const unknownKey = Object.keys(options).find((key) => !allowedKeys.has(key));
   if (unknownKey)
     return invalidOptions2(unknownKey, "unknown option");
@@ -2872,11 +2910,15 @@ function parseOpenAIOptions(input) {
   if (options.show_reset_expiry !== undefined && typeof options.show_reset_expiry !== "boolean") {
     return invalidOptions2("show_reset_expiry", "must be a boolean");
   }
+  if (options.web_token_file !== undefined && typeof options.web_token_file !== "boolean") {
+    return invalidOptions2("web_token_file", "must be a boolean");
+  }
   return {
     ok: true,
     value: Object.freeze({
       show_resets: options.show_resets ?? true,
-      show_reset_expiry: options.show_reset_expiry ?? false
+      show_reset_expiry: options.show_reset_expiry ?? false,
+      web_token_file: options.web_token_file ?? false
     })
   };
 }
@@ -2898,7 +2940,7 @@ function normalizeParsedWhamUsage(parsed, nowMs, nearestResetExpiryMs, showReset
   const details = whamDetails(parsed, nowMs, nearestResetExpiryMs, showResets);
   return {
     id: "openai",
-    displayName: "openai",
+    displayName: "OpenAI",
     status,
     ...status === "partial" ? { statusText: "partial data" } : {},
     ...parsed.plan ? { plan: parsed.plan } : {},
@@ -3053,6 +3095,8 @@ function flattenObject(prefix, value) {
 function secondsToLabel(seconds) {
   if (seconds === undefined || seconds <= 0)
     return "rolling";
+  if (seconds === 604800)
+    return "week";
   if (seconds % 3600 === 0)
     return `${seconds / 3600}h`;
   if (seconds % 60 === 0)
@@ -4002,6 +4046,162 @@ function failures(issues) {
   return { ok: false, issues: Object.freeze([...issues]) };
 }
 
+// src/web-token-renewal.ts
+import { spawn } from "child_process";
+import { randomUUID as randomUUID3 } from "crypto";
+import { createServer } from "http";
+var DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+var MAX_BODY_BYTES = 16 * 1024;
+function startWebTokenRenewalSession(options = {}) {
+  const secret = randomUUID3();
+  let closed = false;
+  let saved = false;
+  const session = {
+    port: 0,
+    url: "",
+    ready: Promise.resolve(),
+    close: () => closeServer()
+  };
+  const server = createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const port = session.port;
+    if (req.method === "GET" && req.url === `/renew/${secret}`) {
+      const snippet = renewSnippet(port, secret);
+      const bookmarklet = `javascript:${encodeURIComponent(snippet)}`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(renewalPage(snippet, bookmarklet));
+      return;
+    }
+    if (req.method === "POST" && req.url === `/token/${secret}`) {
+      const chunks = [];
+      let size = 0;
+      req.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES) {
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (typeof body.accessToken !== "string") {
+            throw new Error("accessToken is required");
+          }
+          const expiresAtMs = writeWebToken(body.accessToken, options.tokenPath);
+          saved = true;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true,
+            expiresAt: new Date(expiresAtMs).toISOString()
+          }));
+          options.onSaved?.();
+          setTimeout(() => closeServer(), 50);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "invalid token payload";
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: message }));
+        }
+      });
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("not found");
+  });
+  const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  if (typeof timer.unref === "function")
+    timer.unref();
+  function closeServer() {
+    if (closed)
+      return;
+    closed = true;
+    clearTimeout(timer);
+    server.close(() => {
+      return;
+    });
+    options.onClose?.();
+  }
+  session.ready = new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeAllListeners("error");
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("renewal server has no TCP address"));
+        return;
+      }
+      session.port = address.port;
+      session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
+      if (options.openBrowser !== false) {
+        try {
+          (options.openBrowser ?? openDefaultBrowser)(session.url);
+        } catch {}
+      }
+      resolve();
+    });
+  });
+  return session;
+}
+function renewSnippet(port, secret) {
+  return [
+    "(async () => {",
+    "  const s = await (await fetch('/api/auth/session')).json();",
+    `  const r = await fetch('http://127.0.0.1:${port}/token/${secret}', {`,
+    "    method: 'POST',",
+    "    headers: { 'Content-Type': 'application/json' },",
+    "    body: JSON.stringify({ accessToken: s.accessToken }),",
+    "  });",
+    "  alert('usage-monitor web token ' + (r.ok ? 'saved' : 'failed: ' + r.status));",
+    "})();"
+  ].join(`
+`);
+}
+function renewalPage(snippet, bookmarklet) {
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<title>Usage Monitor - renew OpenAI web token</title></head><body>",
+    "<h1>Renew OpenAI web token</h1>",
+    '<p>1. <a href="https://chatgpt.com/" target="_blank" rel="noreferrer">Open chatgpt.com</a> while logged in.</p>',
+    "<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below:</p>",
+    `<pre>${escapeHtml(snippet)}</pre>`,
+    `<p>Or drag this bookmarklet to your bookmarks bar and click it on chatgpt.com: <a href="${escapeHtml(bookmarklet)}">Renew usage-monitor token</a></p>`,
+    "<p>3. The token is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+    "</body></html>"
+  ].join(`
+`);
+}
+function escapeHtml(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function openDefaultBrowser(url) {
+  const candidates = process.platform === "darwin" ? [["open", [url]]] : process.platform === "win32" ? [["cmd", ["/c", "start", "", url]]] : [
+    ["xdg-open", [url]],
+    ["wslview", [url]],
+    ["explorer.exe", [url]]
+  ];
+  const [first, ...rest] = candidates;
+  const trySpawn = (index) => {
+    const candidate = index === 0 ? first : rest[index - 1];
+    if (!candidate)
+      return;
+    const child = spawn(candidate[0], [...candidate[1]], {
+      detached: true,
+      stdio: "ignore"
+    });
+    child.on("error", () => trySpawn(index + 1));
+    child.unref();
+  };
+  trySpawn(0);
+}
+
 // src/auth-v2.ts
 var DEFAULT_TTL_MS = 60000;
 function createV2OpenCodeCredentialReader(options) {
@@ -4137,7 +4337,7 @@ function createRefreshGuard() {
     }
   };
 }
-function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme) {
+function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false) {
   const width = resolveWidth(config);
   const right = buildHeaderRight(providers);
   const headerLine = formatHeader(Object.keys(providers).length, right, collapsed, width, config.symbols);
@@ -4146,7 +4346,7 @@ function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, ex
   ]);
   if (collapsed || config.enabled === false)
     return renderPanel([header]);
-  const rows = orderedProviders(providers).map((provider) => renderProviderBlock(providerToView(provider), config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme));
+  const rows = orderedProviders(providers).map((provider) => renderProviderBlock(providerToView(provider), config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending));
   return renderPanel([header, ...rows]);
 }
 function toggleProviderCollapse(current, clicked) {
@@ -4156,7 +4356,7 @@ function toggleProviderCollapse(current, clicked) {
   return new Set([...current, clicked]);
 }
 var toggleExpandedProviderId = toggleProviderCollapse;
-function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme) {
+function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false) {
   const width = resolveWidth(config);
   const providerCollapsed = collapsedProviderIds.has(view.id);
   if (providerCollapsed) {
@@ -4171,9 +4371,18 @@ function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailI
   const metrics = formatProviderMetricsForState(view, config, width, showDetails);
   const titleEl = box({ width: "100%", onMouseDown: () => onToggleProvider(view.id) }, renderLines([titleLine], theme));
   const metricEls = metrics.map((line) => box({ width: "100%", onMouseDown: () => onToggleDetails(view.id) }, renderLines([line], theme)));
+  const renewEls = view.id === "openai" && onRenewWebToken && (view.status === "missing-auth" || view.status === "forbidden") ? [
+    box({ width: "100%", onMouseDown: () => onRenewWebToken() }, renderLines([
+      {
+        text: webTokenRenewalPending ? "waiting for web token\u2026" : "renew web token \u2197",
+        severity: "normal"
+      }
+    ], theme))
+  ] : [];
   return box({ width: "100%", flexDirection: "column" }, [
     titleEl,
-    ...metricEls
+    ...metricEls,
+    ...renewEls
   ]);
 }
 function renderLines(lines, theme) {
@@ -4360,7 +4569,7 @@ var DEFAULT_MOUNT_ADAPTER = {
   insert: (container, accessor) => {
     insert(container, accessor);
   },
-  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme),
+  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme, input.onRenewWebToken, input.webTokenRenewalPending ?? false),
   renderError: (message, theme) => box({ width: "100%" }, [
     text({ fg: theme.error ?? theme.textMuted }, [
       `usage-monitor render error: ${message}`
@@ -4382,7 +4591,9 @@ function mountUsagePanel(accessors, adapter = DEFAULT_MOUNT_ADAPTER) {
         onToggleCollapsed: accessors.onToggleCollapsed,
         onToggleProvider: accessors.onToggleProvider,
         onToggleDetails: accessors.onToggleDetails,
-        theme
+        theme,
+        onRenewWebToken: accessors.onRenewWebToken,
+        webTokenRenewalPending: accessors.getWebTokenRenewalPending?.() ?? false
       });
     } catch (error) {
       return adapter.renderError(sanitizeError(error), theme);
@@ -4422,6 +4633,8 @@ function createUsageTuiDefinition(overrides = {}) {
       const [getCollapsed, setCollapsed] = createSignal(initialRuntime.render.default_collapsed);
       const [getCollapsedProviderIds, setCollapsedProviderIds] = createSignal(new Set);
       const [getExpandedDetailIds, setExpandedDetailIds] = createSignal(new Set);
+      const [getWebTokenRenewalPending, setWebTokenRenewalPending] = createSignal(false);
+      let webTokenRenewal;
       let fingerprint = initialRuntime.fingerprint;
       let providerCollapseInitialized = false;
       const credentialReader = dependencies.createCredentialReader(context.client);
@@ -4503,6 +4716,24 @@ function createUsageTuiDefinition(overrides = {}) {
           next.add(id);
         setExpandedDetailIds(next);
       };
+      const startWebTokenRenewal = () => {
+        if (disposed || webTokenRenewal)
+          return;
+        setWebTokenRenewalPending(true);
+        webTokenRenewal = startWebTokenRenewalSession({
+          onSaved: () => {
+            webTokenRenewal = undefined;
+            setWebTokenRenewalPending(false);
+            if (!disposed)
+              coordinator?.refreshAll();
+          },
+          onClose: () => {
+            webTokenRenewal = undefined;
+            if (!disposed)
+              setWebTokenRenewalPending(false);
+          }
+        });
+      };
       coordinator?.refreshAll();
       const unregisterSlot = context.ui.slot({
         append: "sidebar.content",
@@ -4515,6 +4746,8 @@ function createUsageTuiDefinition(overrides = {}) {
           onToggleCollapsed: toggleCollapsed,
           onToggleProvider: toggleProvider,
           onToggleDetails: toggleDetails,
+          getWebTokenRenewalPending,
+          onRenewWebToken: startWebTokenRenewal,
           getTheme: () => context.theme
         })
       });
@@ -4574,6 +4807,8 @@ function createUsageTuiDefinition(overrides = {}) {
         unsubscribeCredentialUpdated();
         unsubscribeCredentialSwitched();
         configWatcher?.close();
+        webTokenRenewal?.close();
+        webTokenRenewal = undefined;
         unsubscribe();
         coordinator?.dispose();
       };

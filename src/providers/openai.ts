@@ -1,6 +1,4 @@
-import { readFileSync } from "fs";
-import { homedir } from "os";
-import { join } from "path";
+import { readWebToken } from "../web-token.js";
 import { discoverOpenAICredential } from "../auth.js";
 import {
 	sanitizeCredentialError,
@@ -34,18 +32,12 @@ import type {
 const OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const OPENAI_RESET_CREDITS_URL =
 	"https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
-const statusProvider = createStatusProvider("openai", "openai");
-// Optional ChatGPT web-session access token (single line, obtained locally
-// from an authenticated chatgpt.com browser session). Used only when the
-// file exists; the OpenCode credential path below stays the default.
-const WEB_TOKEN_PATH = join(
-	homedir(),
-	".config/opencode/usage-monitor-web-token.txt",
-);
+const statusProvider = createStatusProvider("openai", "OpenAI");
 
 export type OpenAIOptions = Readonly<{
 	show_resets: boolean;
 	show_reset_expiry: boolean;
+	web_token_file: boolean;
 }>;
 
 type RateWindow = {
@@ -68,7 +60,7 @@ type ParsedWhamUsage = {
 export const openaiProviderDefinition = defineProvider<OpenAIOptions>({
 	metadata: {
 		id: "openai",
-		displayName: "openai",
+		displayName: "OpenAI",
 		catalogOrder: 10,
 		officialApi: {
 			baseUrls: ["https://chatgpt.com"],
@@ -112,7 +104,7 @@ async function fetchOpenAIUsage(
 	}
 	if (context.credential.variant !== "openai")
 		return statusProvider("error", "invalid credential variant");
-	const webToken = readWebToken();
+	const webToken = context.options.web_token_file ? readWebToken() : undefined;
 	if (webToken) return fetchOpenAIUsageWithWebToken(webToken, context);
 	const accountId = context.credential.metadata?.accountId;
 	const type = context.credential.metadata?.type;
@@ -160,15 +152,6 @@ async function fetchOpenAIUsage(
 		return statusProvider("error", message);
 	} finally {
 		controller.dispose();
-	}
-}
-
-function readWebToken(): string | undefined {
-	try {
-		const token = readFileSync(WEB_TOKEN_PATH, "utf8").trim();
-		return token.length > 0 ? token : undefined;
-	} catch {
-		return undefined;
 	}
 }
 
@@ -255,7 +238,7 @@ function resolveLegacyOpenAIContext(
 		};
 	return {
 		ok: true as const,
-		options: { show_resets: true, show_reset_expiry: false },
+		options: { show_resets: true, show_reset_expiry: false, web_token_file: false },
 		fetchContext: {
 			credential: {
 				secret: credential.token,
@@ -279,7 +262,7 @@ function parseOpenAIOptions(input: unknown): ValidationResult<OpenAIOptions> {
 		return invalidOptions("options", "options must be an object");
 	}
 	const options = input as Record<string, unknown>;
-	const allowedKeys = new Set(["show_resets", "show_reset_expiry"]);
+	const allowedKeys = new Set(["show_resets", "show_reset_expiry", "web_token_file"]);
 	const unknownKey = Object.keys(options).find((key) => !allowedKeys.has(key));
 	if (unknownKey) return invalidOptions(unknownKey, "unknown option");
 	if (options.show_resets !== undefined && typeof options.show_resets !== "boolean") {
@@ -291,11 +274,18 @@ function parseOpenAIOptions(input: unknown): ValidationResult<OpenAIOptions> {
 	) {
 		return invalidOptions("show_reset_expiry", "must be a boolean");
 	}
+	if (
+		options.web_token_file !== undefined &&
+		typeof options.web_token_file !== "boolean"
+	) {
+		return invalidOptions("web_token_file", "must be a boolean");
+	}
 	return {
 		ok: true,
 		value: Object.freeze({
 			show_resets: options.show_resets ?? true,
 			show_reset_expiry: options.show_reset_expiry ?? false,
+			web_token_file: options.web_token_file ?? false,
 		}),
 	};
 }
@@ -362,7 +352,7 @@ function normalizeParsedWhamUsage(
 	);
 	return {
 		id: "openai",
-		displayName: "openai",
+		displayName: "OpenAI",
 		status,
 		...(status === "partial" ? { statusText: "partial data" } : {}),
 		...(parsed.plan ? { plan: parsed.plan } : {}),
@@ -577,6 +567,7 @@ function flattenObject(
 
 function secondsToLabel(seconds: number | undefined): string {
 	if (seconds === undefined || seconds <= 0) return "rolling";
+	if (seconds === 604800) return "week";
 	if (seconds % 3600 === 0) return `${seconds / 3600}h`;
 	if (seconds % 60 === 0) return `${seconds / 60}m`;
 	return `${seconds}s`;

@@ -1,0 +1,205 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+
+import { validateWebToken, writeWebToken } from "./web-token.js";
+
+export type WebTokenRenewalOptions = Readonly<{
+	onSaved?: () => void;
+	onClose?: () => void;
+	timeoutMs?: number;
+	tokenPath?: string;
+	openBrowser?: ((url: string) => void) | false;
+}>;
+
+export type WebTokenRenewalSession = {
+	port: number;
+	url: string;
+	ready: Promise<void>;
+	close(): void;
+};
+
+const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_BODY_BYTES = 16 * 1024;
+
+export function startWebTokenRenewalSession(
+	options: WebTokenRenewalOptions = {},
+): WebTokenRenewalSession {
+	const secret = randomUUID();
+	let closed = false;
+	let saved = false;
+
+	const session: WebTokenRenewalSession = {
+		port: 0,
+		url: "",
+		ready: Promise.resolve(),
+		close: () => closeServer(),
+	};
+
+	const server = createServer((req, res) => {
+		res.setHeader("Access-Control-Allow-Origin", "*");
+		res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+		res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+		if (req.method === "OPTIONS") {
+			res.writeHead(204);
+			res.end();
+			return;
+		}
+
+		const port = session.port;
+
+		if (req.method === "GET" && req.url === `/renew/${secret}`) {
+			const snippet = renewSnippet(port, secret);
+			const bookmarklet = `javascript:${encodeURIComponent(snippet)}`;
+			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+			res.end(renewalPage(snippet, bookmarklet));
+			return;
+		}
+
+		if (req.method === "POST" && req.url === `/token/${secret}`) {
+			const chunks: Buffer[] = [];
+			let size = 0;
+			req.on("data", (chunk: Buffer) => {
+				size += chunk.length;
+				if (size > MAX_BODY_BYTES) {
+					req.destroy();
+					return;
+				}
+				chunks.push(chunk);
+			});
+			req.on("end", () => {
+				try {
+					const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+						accessToken?: unknown;
+					};
+					if (typeof body.accessToken !== "string") {
+						throw new Error("accessToken is required");
+					}
+					const expiresAtMs = writeWebToken(body.accessToken, options.tokenPath);
+					saved = true;
+					res.writeHead(200, { "Content-Type": "application/json" });
+					res.end(
+						JSON.stringify({
+							ok: true,
+							expiresAt: new Date(expiresAtMs).toISOString(),
+						}),
+					);
+					options.onSaved?.();
+					setTimeout(() => closeServer(), 50);
+				} catch (error: unknown) {
+					const message =
+						error instanceof Error ? error.message : "invalid token payload";
+					res.writeHead(400, { "Content-Type": "application/json" });
+					res.end(JSON.stringify({ ok: false, error: message }));
+				}
+			});
+			return;
+		}
+
+		res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+		res.end("not found");
+	});
+
+	const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+	if (typeof timer.unref === "function") timer.unref();
+
+	function closeServer(): void {
+		if (closed) return;
+		closed = true;
+		clearTimeout(timer);
+		server.close(() => undefined);
+		options.onClose?.();
+	}
+
+	session.ready = new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.removeAllListeners("error");
+			const address = server.address();
+			if (!address || typeof address === "string") {
+				reject(new Error("renewal server has no TCP address"));
+				return;
+			}
+			session.port = address.port;
+			session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
+			if (options.openBrowser !== false) {
+				try {
+					(options.openBrowser ?? openDefaultBrowser)(session.url);
+				} catch {
+					// The instructions page URL is surfaced via the panel state;
+					// a failed opener must not break the renewal listener.
+				}
+			}
+			resolve();
+		});
+	});
+
+	return session;
+}
+
+function renewSnippet(port: number, secret: string): string {
+	return [
+		"(async () => {",
+		"  const s = await (await fetch('/api/auth/session')).json();",
+		`  const r = await fetch('http://127.0.0.1:${port}/token/${secret}', {`,
+		"    method: 'POST',",
+		"    headers: { 'Content-Type': 'application/json' },",
+		"    body: JSON.stringify({ accessToken: s.accessToken }),",
+		"  });",
+		"  alert('usage-monitor web token ' + (r.ok ? 'saved' : 'failed: ' + r.status));",
+		"})();",
+	].join("\n");
+}
+
+function renewalPage(snippet: string, bookmarklet: string): string {
+	return [
+		"<!doctype html><html><head><meta charset=\"utf-8\">",
+		"<title>Usage Monitor - renew OpenAI web token</title></head><body>",
+		"<h1>Renew OpenAI web token</h1>",
+		"<p>1. <a href=\"https://chatgpt.com/\" target=\"_blank\" rel=\"noreferrer\">Open chatgpt.com</a> while logged in.</p>",
+		"<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below:</p>",
+		`<pre>${escapeHtml(snippet)}</pre>`,
+		`<p>Or drag this bookmarklet to your bookmarks bar and click it on chatgpt.com: <a href="${escapeHtml(bookmarklet)}">Renew usage-monitor token</a></p>`,
+		"<p>3. The token is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+		"</body></html>",
+	].join("\n");
+}
+
+function escapeHtml(value: string): string {
+	return value
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;");
+}
+
+function openDefaultBrowser(url: string): void {
+	const candidates: Array<readonly [string, readonly string[]]> =
+		process.platform === "darwin"
+			? [["open", [url]]]
+			: process.platform === "win32"
+				? [["cmd", ["/c", "start", "", url]]]
+				: [
+						["xdg-open", [url]],
+						["wslview", [url]],
+						["explorer.exe", [url]],
+					];
+	const [first, ...rest] = candidates as [
+		readonly [string, readonly string[]],
+		...(readonly [string, readonly string[]])[],
+	];
+	const trySpawn = (index: number): void => {
+		const candidate = index === 0 ? first : rest[index - 1];
+		if (!candidate) return;
+		const child = spawn(candidate[0], [...candidate[1]], {
+			detached: true,
+			stdio: "ignore",
+		});
+		child.on("error", () => trySpawn(index + 1));
+		child.unref();
+	};
+	trySpawn(0);
+}
+
+export { validateWebToken };

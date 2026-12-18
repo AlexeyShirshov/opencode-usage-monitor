@@ -225,7 +225,7 @@ describe("vertical usage view spec", () => {
 		const provider = normalizeWhamUsageFixture();
 		const view = providerToView(provider);
 		const collapsed = new Set([provider.id]);
-		expect(formatCollapsedSummary(view, TEST_WIDTH).text).toContain("▶ openai");
+		expect(formatCollapsedSummary(view, TEST_WIDTH).text).toContain("▶ OpenAI");
 		expect(collapsed.has(provider.id)).toBe(true);
 
 		const expanded = toggleProviderCollapse(collapsed, provider.id);

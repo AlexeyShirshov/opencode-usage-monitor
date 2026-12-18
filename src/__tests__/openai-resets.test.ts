@@ -32,6 +32,7 @@ describe("OpenAI Codex reset credits", () => {
 		const provider = await fetchUsage({
 			show_resets: true,
 			show_reset_expiry: false,
+			web_token_file: false,
 		});
 
 		expect(requests).toEqual(["https://chatgpt.com/backend-api/wham/usage"]);
@@ -52,6 +53,7 @@ describe("OpenAI Codex reset credits", () => {
 		const provider = await fetchUsage({
 			show_resets: true,
 			show_reset_expiry: true,
+			web_token_file: false,
 		});
 		const resetLine = formatProviderMetricsForState(
 			providerToView(provider),
@@ -81,6 +83,7 @@ describe("OpenAI Codex reset credits", () => {
 		const provider = await fetchUsage({
 			show_resets: false,
 			show_reset_expiry: true,
+			web_token_file: false,
 		});
 
 		expect(requests).toEqual(["https://chatgpt.com/backend-api/wham/usage"]);
@@ -99,6 +102,7 @@ describe("OpenAI Codex reset credits", () => {
 		const provider = await fetchUsage({
 			show_resets: true,
 			show_reset_expiry: true,
+			web_token_file: false,
 		});
 
 		expect(provider.status).toBe("ready");
@@ -123,7 +127,7 @@ describe("OpenAI Codex reset credits", () => {
 		}) as typeof fetch;
 		const controller = new AbortController();
 		const result = fetchUsage(
-			{ show_resets: true, show_reset_expiry: true },
+			{ show_resets: true, show_reset_expiry: true, web_token_file: false },
 			controller.signal,
 		);
 		await requestStarted.promise;
@@ -138,16 +142,17 @@ describe("OpenAI Codex reset credits", () => {
 	test("validates reset options and keeps expiry opt-in", () => {
 		expect(openaiProviderDefinition.parseOptions({})).toEqual({
 			ok: true,
-			value: { show_resets: true, show_reset_expiry: false },
+			value: { show_resets: true, show_reset_expiry: false, web_token_file: false },
 		});
 		expect(
 			openaiProviderDefinition.parseOptions({
 				show_resets: false,
 				show_reset_expiry: true,
+			web_token_file: false,
 			}),
 		).toEqual({
 			ok: true,
-			value: { show_resets: false, show_reset_expiry: true },
+			value: { show_resets: false, show_reset_expiry: true, web_token_file: false },
 		});
 		expect(openaiProviderDefinition.parseOptions({ show_resets: "false" })).toEqual({
 			ok: false,

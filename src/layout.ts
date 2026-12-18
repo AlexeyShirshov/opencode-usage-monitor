@@ -53,11 +53,18 @@ export function formatHeaderLine(left: string, right: string, width: number): st
   return `${safeLeft}${padding}${rightLine}`;
 }
 
+function formatClockTime(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
 export function formatAge(timestampMs: number, nowMs: number = Date.now()): string {
   const diffMs = nowMs - timestampMs;
-  if (diffMs < 0) return "now";
+  if (diffMs < 0) return formatClockTime(timestampMs);
   const seconds = Math.floor(diffMs / 1000);
-  if (seconds < 60) return "now";
+  if (seconds < 60) return formatClockTime(timestampMs);
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
@@ -68,7 +75,7 @@ export function formatAge(timestampMs: number, nowMs: number = Date.now()): stri
 export function formatReset(resetAtMs: number | undefined, nowMs: number = Date.now()): string {
   if (resetAtMs === undefined) return "";
   const diffMs = resetAtMs - nowMs;
-  if (diffMs <= 0) return "reset now";
+  if (diffMs <= 0) return `reset ${formatClockTime(resetAtMs)}`;
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 60) return `reset ${minutes}m`;
   const hours = Math.floor(minutes / 60);

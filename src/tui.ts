@@ -28,6 +28,10 @@ import {
 	type RefreshCoordinator,
 } from "./refresh.js";
 import { readUsageConfigV2 } from "./runtime-config.js";
+import {
+	startWebTokenRenewalSession,
+	type WebTokenRenewalSession,
+} from "./web-token-renewal.js";
 import { sanitizeError } from "./sanitize.js";
 import {
 	createV2OpenCodeCredentialReader,
@@ -101,6 +105,8 @@ export function renderUsagePanel(
 	onToggleProvider: (id: ProviderId) => void,
 	onToggleDetails: (id: ProviderId) => void,
 	theme: TextTheme,
+	onRenewWebToken?: () => void,
+	webTokenRenewalPending = false,
 ): JSX.Element {
 	const width = resolveWidth(config);
 	const right = buildHeaderRight(providers);
@@ -125,6 +131,8 @@ export function renderUsagePanel(
 			onToggleProvider,
 			onToggleDetails,
 			theme,
+			onRenewWebToken,
+			webTokenRenewalPending,
 		),
 	);
 	return renderPanel([header, ...rows]);
@@ -150,6 +158,8 @@ function renderProviderBlock(
 	onToggleProvider: (id: ProviderId) => void,
 	onToggleDetails: (id: ProviderId) => void,
 	theme: TextTheme,
+	onRenewWebToken?: () => void,
+	webTokenRenewalPending = false,
 ): JSX.Element {
 	const width = resolveWidth(config);
 	const providerCollapsed = collapsedProviderIds.has(view.id);
@@ -183,10 +193,32 @@ function renderProviderBlock(
 			renderLines([line], theme),
 		),
 	);
+	const renewEls =
+		view.id === "openai" &&
+		onRenewWebToken &&
+		(view.status === "missing-auth" || view.status === "forbidden")
+			? [
+					box(
+						{ width: "100%", onMouseDown: () => onRenewWebToken() },
+						renderLines(
+							[
+								{
+									text: webTokenRenewalPending
+										? "waiting for web token…"
+										: "renew web token ↗",
+									severity: "normal" as const,
+								},
+							],
+							theme,
+						),
+					),
+				]
+			: [];
 
 	return box({ width: "100%", flexDirection: "column" }, [
 		titleEl,
 		...metricEls,
+		...renewEls,
 	]);
 }
 
@@ -447,6 +479,8 @@ export type UsagePanelAccessors = Readonly<{
 	onToggleCollapsed: () => void;
 	onToggleProvider: (id: ProviderId) => void;
 	onToggleDetails: (id: ProviderId) => void;
+	getWebTokenRenewalPending?: () => boolean;
+	onRenewWebToken?: () => void;
 	getTheme: () => ResolvedThemeLike;
 }>;
 
@@ -460,6 +494,8 @@ export type UsagePanelRenderInput = Readonly<{
 	onToggleProvider: (id: ProviderId) => void;
 	onToggleDetails: (id: ProviderId) => void;
 	theme: TextTheme;
+	onRenewWebToken?: () => void;
+	webTokenRenewalPending?: boolean;
 }>;
 
 export interface UsagePanelMountAdapter<Node> {
@@ -494,6 +530,8 @@ const DEFAULT_MOUNT_ADAPTER: UsagePanelMountAdapter<JSX.Element> = {
 			input.onToggleProvider,
 			input.onToggleDetails,
 			input.theme,
+			input.onRenewWebToken,
+			input.webTokenRenewalPending ?? false,
 		),
 	renderError: (message, theme) =>
 		box({ width: "100%" }, [
@@ -523,6 +561,9 @@ export function mountUsagePanel<Node = JSX.Element>(
 				onToggleProvider: accessors.onToggleProvider,
 				onToggleDetails: accessors.onToggleDetails,
 				theme,
+				onRenewWebToken: accessors.onRenewWebToken,
+				webTokenRenewalPending:
+					accessors.getWebTokenRenewalPending?.() ?? false,
 			});
 		} catch (error: unknown) {
 			return adapter.renderError(sanitizeError(error), theme);
@@ -594,6 +635,9 @@ export function createUsageTuiDefinition(
 			const [getExpandedDetailIds, setExpandedDetailIds] = createSignal<
 				Set<ProviderId>
 			>(new Set());
+			const [getWebTokenRenewalPending, setWebTokenRenewalPending] =
+				createSignal<boolean>(false);
+			let webTokenRenewal: WebTokenRenewalSession | undefined;
 			let fingerprint = initialRuntime.fingerprint;
 			let providerCollapseInitialized = false;
 			const credentialReader = dependencies.createCredentialReader(context.client);
@@ -693,6 +737,21 @@ export function createUsageTuiDefinition(
 				else next.add(id);
 				setExpandedDetailIds(next);
 			};
+			const startWebTokenRenewal = (): void => {
+				if (disposed || webTokenRenewal) return;
+				setWebTokenRenewalPending(true);
+				webTokenRenewal = startWebTokenRenewalSession({
+					onSaved: () => {
+						webTokenRenewal = undefined;
+						setWebTokenRenewalPending(false);
+						if (!disposed) void coordinator?.refreshAll();
+					},
+					onClose: () => {
+						webTokenRenewal = undefined;
+						if (!disposed) setWebTokenRenewalPending(false);
+					},
+				});
+			};
 
 			void coordinator?.refreshAll();
 			const unregisterSlot = context.ui.slot({
@@ -707,6 +766,8 @@ export function createUsageTuiDefinition(
 						onToggleCollapsed: toggleCollapsed,
 						onToggleProvider: toggleProvider,
 						onToggleDetails: toggleDetails,
+						getWebTokenRenewalPending,
+						onRenewWebToken: startWebTokenRenewal,
 						getTheme: () =>
 							context.theme as unknown as ResolvedThemeLike,
 					}),
@@ -775,6 +836,8 @@ export function createUsageTuiDefinition(
 				unsubscribeCredentialUpdated();
 				unsubscribeCredentialSwitched();
 				configWatcher?.close();
+				webTokenRenewal?.close();
+				webTokenRenewal = undefined;
 				unsubscribe();
 				coordinator?.dispose();
 			};
