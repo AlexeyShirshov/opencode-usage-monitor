@@ -38,13 +38,37 @@ export function windowMetric(window: StandardUsageWindow, priority: number): Usa
   };
 }
 
-const VERTICAL_BAR_GLYPHS = "░▁▂▃▄▅▆▇█";
+// One-column stacked bar in a single braille cell (quarters, bottom-up):
+// limit zone = both dots (fill), time-only zone = one alternating dot (grid),
+// above both levels = blank. If limit >= time the grid is covered by the fill.
+const BRAILLE_ROWS = [
+  { fill: 0x01 | 0x08, grid: 0x08 }, // top quarter
+  { fill: 0x02 | 0x10, grid: 0x02 },
+  { fill: 0x04 | 0x20, grid: 0x20 },
+  { fill: 0x40 | 0x80, grid: 0x40 }, // bottom quarter
+] as const;
 
-function verticalBarGlyph(percent: number | undefined): string {
-  if (percent === undefined || !Number.isFinite(percent)) return "";
-  const clamped = Math.min(100, Math.max(0, percent));
-  const index = Math.round((clamped / 100) * (VERTICAL_BAR_GLYPHS.length - 1));
-  return VERTICAL_BAR_GLYPHS[index] ?? "";
+function stackedBarGlyph(
+  limitPercent: number | undefined,
+  timePercent: number | undefined,
+): string {
+  if (
+    (limitPercent === undefined || !Number.isFinite(limitPercent)) &&
+    (timePercent === undefined || !Number.isFinite(timePercent))
+  ) {
+    return "";
+  }
+  let bits = 0;
+  BRAILLE_ROWS.forEach((row, rowIndex) => {
+    const quarter = BRAILLE_ROWS.length - 1 - rowIndex; // 0 = bottom
+    const midpoint = (quarter + 0.5) * (100 / BRAILLE_ROWS.length);
+    if (limitPercent !== undefined && Number.isFinite(limitPercent) && midpoint <= limitPercent) {
+      bits |= row.fill;
+    } else if (timePercent !== undefined && Number.isFinite(timePercent) && midpoint <= timePercent) {
+      bits |= row.grid;
+    }
+  });
+  return String.fromCodePoint(0x2800 + bits);
 }
 
 function windowPercent(window: StandardUsageWindow): number | undefined {
@@ -53,10 +77,31 @@ function windowPercent(window: StandardUsageWindow): number | undefined {
 }
 
 function elapsedPercent(window: StandardUsageWindow, nowMs: number = Date.now()): number | undefined {
-  if (window.period.kind !== "rolling" || window.resetAt === undefined) return undefined;
-  const durationMs = window.period.durationMs;
+  const resetAt = window.resetAt;
+  if (resetAt === undefined) return undefined;
+  let startMs: number | undefined;
+  if (window.period.kind === "rolling") {
+    const durationMs = window.period.durationMs;
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return undefined;
+    startMs = resetAt - durationMs;
+  } else if (window.period.kind === "calendar") {
+    if (window.period.unit === "day") {
+      startMs = resetAt - 86_400_000;
+    } else if (window.period.unit === "week") {
+      startMs = resetAt - 7 * 86_400_000;
+    } else if (window.period.unit === "month" || window.period.unit === "billing") {
+      const start = new Date(resetAt);
+      start.setUTCMonth(start.getUTCMonth() - 1);
+      startMs = start.getTime();
+    } else {
+      return undefined;
+    }
+  } else {
+    return undefined;
+  }
+  const durationMs = resetAt - startMs;
   if (!Number.isFinite(durationMs) || durationMs <= 0) return undefined;
-  const elapsed = ((nowMs - (window.resetAt - durationMs)) / durationMs) * 100;
+  const elapsed = ((nowMs - startMs) / durationMs) * 100;
   return Math.min(100, Math.max(0, elapsed));
 }
 
@@ -67,13 +112,18 @@ export function windowValue(window: StandardUsageWindow): string {
     percent !== undefined && window.usage?.kind === "percent"
       ? mainBase.padStart(4)
       : mainBase;
-  const limitGlyph = verticalBarGlyph(percent);
-  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
-  const bars = limitGlyph && timeGlyph ? `${limitGlyph}${timeGlyph}` : "";
-  const main = bars ? `${paddedMain} ${bars}` : paddedMain;
-  const suffix = [window.resetLabel ?? formatReset(window.resetAt)]
-    .filter((part): part is string => part !== undefined && part.length > 0);
-  return [main, ...suffix].join(" · ");
+  const glyph = stackedBarGlyph(percent, elapsedPercent(window));
+  const reset = window.resetLabel ?? formatReset(window.resetAt);
+  const suffix =
+    reset !== undefined && reset.length > 0
+      ? glyph
+        ? `${glyph} ${reset}`
+        : reset
+      : undefined;
+  const main = suffix === undefined && glyph ? `${paddedMain} ${glyph}` : paddedMain;
+  return [main, suffix]
+    .filter((part): part is string => part !== undefined && part.length > 0)
+    .join(" · ");
 }
 
 export function providerDetailsToMetrics(details: readonly ProviderDetail[] | undefined): UsageMetric[] {
@@ -97,7 +147,11 @@ export function splitMetricValue(fullValue: string): { main: string; suffix?: st
   if (dotIndex === -1) return { main: fullValue };
 
   const potentialSuffix = fullValue.slice(dotIndex + 3);
-  if (potentialSuffix.startsWith("reset ") || potentialSuffix.startsWith("expires ")) {
+  if (
+    potentialSuffix.startsWith("reset ") ||
+    potentialSuffix.startsWith("expires ") ||
+    /^\S (reset |expires )/.test(potentialSuffix)
+  ) {
     return { main: fullValue.slice(0, dotIndex), suffix: potentialSuffix };
   }
 

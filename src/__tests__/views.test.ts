@@ -51,11 +51,11 @@ describe("vertical usage view spec", () => {
 			percentage: 72,
 			resetAt: now + 331012000,
 		});
-		// 72% used -> ▆; ~45% of the window elapsed -> ▄
-		expect(value).toContain("72% ▆▄");
+		// limit 72% covers the ~45% elapsed grid: fill in bottom 3 quarters
+		expect(value).toContain("72% · ⣶ reset");
 	});
 
-	test("window value omits bars without a reset time", () => {
+	test("window value shows limit fill only without a reset time", () => {
 		const value = windowValue({
 			id: "openai-primary",
 			label: "week",
@@ -64,7 +64,37 @@ describe("vertical usage view spec", () => {
 			usage: { kind: "percent", usedPercent: 72 },
 			percentage: 72,
 		});
-		expect(value).not.toContain("▆");
+		expect(value).toContain("72% ⣶");
+	});
+
+	test("calendar week window shows time grid below the limit", () => {
+		const now = Date.now();
+		const value = windowValue({
+			id: "opencode-go-weekly",
+			label: "week",
+			kind: "weekly",
+			period: { kind: "calendar", unit: "week" },
+			usage: { kind: "percent", usedPercent: 10 },
+			percentage: 10,
+			resetAt: now + 302400000, // half of the week elapsed
+		});
+		// 50% elapsed -> grid in bottom 2 quarters, above blank
+		expect(value).toContain("10% · ⡠ reset");
+	});
+
+	test("calendar billing month window shows time grid below the limit", () => {
+		const now = Date.now();
+		const value = windowValue({
+			id: "opencode-go-monthly",
+			label: "month",
+			kind: "monthly",
+			period: { kind: "calendar", unit: "billing" },
+			usage: { kind: "percent", usedPercent: 5 },
+			percentage: 5,
+			resetAt: now + 864000000, // ~10 days left of a ~month window
+		});
+		// ~66% elapsed -> grid in bottom 3 quarters, above blank
+		expect(value).toContain("5% · ⡢ reset");
 	});
 
 	test("1b. OpenAI plan and credits appear only when details are enabled", () => {
@@ -307,7 +337,7 @@ describe("vertical usage view spec", () => {
 		const fiveHour = lines.find((line) => line.text.includes("5h"));
 		expect(fiveHour?.text).toContain("5h      1%");
 		expect(fiveHour?.text).not.toContain("reset");
-		expect(fiveHour?.suffix).toBe("reset 4h");
+		expect(fiveHour?.suffix).toBe("⡀ reset 4h");
 	});
 
 	test("12. Provider collapse state survives refresh", () => {

@@ -628,13 +628,27 @@ function windowMetric(window, priority) {
     compact: true
   };
 }
-var VERTICAL_BAR_GLYPHS = "\u2591\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
-function verticalBarGlyph(percent) {
-  if (percent === undefined || !Number.isFinite(percent))
+var BRAILLE_ROWS = [
+  { fill: 1 | 8, grid: 8 },
+  { fill: 2 | 16, grid: 2 },
+  { fill: 4 | 32, grid: 32 },
+  { fill: 64 | 128, grid: 64 }
+];
+function stackedBarGlyph(limitPercent, timePercent) {
+  if ((limitPercent === undefined || !Number.isFinite(limitPercent)) && (timePercent === undefined || !Number.isFinite(timePercent))) {
     return "";
-  const clamped = Math.min(100, Math.max(0, percent));
-  const index = Math.round(clamped / 100 * (VERTICAL_BAR_GLYPHS.length - 1));
-  return VERTICAL_BAR_GLYPHS[index] ?? "";
+  }
+  let bits = 0;
+  BRAILLE_ROWS.forEach((row, rowIndex) => {
+    const quarter = BRAILLE_ROWS.length - 1 - rowIndex;
+    const midpoint = (quarter + 0.5) * (100 / BRAILLE_ROWS.length);
+    if (limitPercent !== undefined && Number.isFinite(limitPercent) && midpoint <= limitPercent) {
+      bits |= row.fill;
+    } else if (timePercent !== undefined && Number.isFinite(timePercent) && midpoint <= timePercent) {
+      bits |= row.grid;
+    }
+  });
+  return String.fromCodePoint(10240 + bits);
 }
 function windowPercent(window) {
   if (window.percentage !== undefined)
@@ -642,24 +656,45 @@ function windowPercent(window) {
   return window.usage?.kind === "percent" ? window.usage.usedPercent : undefined;
 }
 function elapsedPercent(window, nowMs = Date.now()) {
-  if (window.period.kind !== "rolling" || window.resetAt === undefined)
+  const resetAt = window.resetAt;
+  if (resetAt === undefined)
     return;
-  const durationMs = window.period.durationMs;
+  let startMs;
+  if (window.period.kind === "rolling") {
+    const durationMs = window.period.durationMs;
+    if (!Number.isFinite(durationMs) || durationMs <= 0)
+      return;
+    startMs = resetAt - durationMs;
+  } else if (window.period.kind === "calendar") {
+    if (window.period.unit === "day") {
+      startMs = resetAt - 86400000;
+    } else if (window.period.unit === "week") {
+      startMs = resetAt - 7 * 86400000;
+    } else if (window.period.unit === "month" || window.period.unit === "billing") {
+      const start = new Date(resetAt);
+      start.setUTCMonth(start.getUTCMonth() - 1);
+      startMs = start.getTime();
+    } else {
+      return;
+    }
+  } else {
+    return;
+  }
+  const durationMs = resetAt - startMs;
   if (!Number.isFinite(durationMs) || durationMs <= 0)
     return;
-  const elapsed = (nowMs - (window.resetAt - durationMs)) / durationMs * 100;
+  const elapsed = (nowMs - startMs) / durationMs * 100;
   return Math.min(100, Math.max(0, elapsed));
 }
 function windowValue(window) {
   const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
   const percent = windowPercent(window);
   const paddedMain = percent !== undefined && window.usage?.kind === "percent" ? mainBase.padStart(4) : mainBase;
-  const limitGlyph = verticalBarGlyph(percent);
-  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
-  const bars = limitGlyph && timeGlyph ? `${limitGlyph}${timeGlyph}` : "";
-  const main = bars ? `${paddedMain} ${bars}` : paddedMain;
-  const suffix = [window.resetLabel ?? formatReset(window.resetAt)].filter((part) => part !== undefined && part.length > 0);
-  return [main, ...suffix].join(" \xB7 ");
+  const glyph = stackedBarGlyph(percent, elapsedPercent(window));
+  const reset = window.resetLabel ?? formatReset(window.resetAt);
+  const suffix = reset !== undefined && reset.length > 0 ? glyph ? `${glyph} ${reset}` : reset : undefined;
+  const main = suffix === undefined && glyph ? `${paddedMain} ${glyph}` : paddedMain;
+  return [main, suffix].filter((part) => part !== undefined && part.length > 0).join(" \xB7 ");
 }
 function providerDetailsToMetrics(details) {
   return (details ?? []).map((detail, index) => ({
@@ -681,7 +716,7 @@ function splitMetricValue(fullValue) {
   if (dotIndex === -1)
     return { main: fullValue };
   const potentialSuffix = fullValue.slice(dotIndex + 3);
-  if (potentialSuffix.startsWith("reset ") || potentialSuffix.startsWith("expires ")) {
+  if (potentialSuffix.startsWith("reset ") || potentialSuffix.startsWith("expires ") || /^\S (reset |expires )/.test(potentialSuffix)) {
     return { main: fullValue.slice(0, dotIndex), suffix: potentialSuffix };
   }
   return { main: fullValue };
