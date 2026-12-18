@@ -14,7 +14,7 @@ import {
 	formatProviderMetricsForState,
 	formatProviderTitle,
 } from "./format.js";
-import { formatAge, truncateTo } from "./layout.js";
+import { formatAge, metricLabelWidth, truncateTo } from "./layout.js";
 import { createProviderCacheV2 } from "./provider-cache.js";
 import type {
 	ProviderId,
@@ -122,9 +122,15 @@ export function renderUsagePanel(
 	]);
 	if (collapsed || config.enabled === false) return renderPanel([header]);
 
-	const rows = orderedProviders(providers).map((provider) =>
+	const views = orderedProviders(providers).map((provider) =>
+		providerToView(provider),
+	);
+	const labelWidth = metricLabelWidth(
+		views.flatMap((view) => view.metrics),
+	);
+	const rows = views.map((view) =>
 		renderProviderBlock(
-			providerToView(provider),
+			view,
 			config,
 			collapsedProviderIds,
 			expandedDetailIds,
@@ -133,6 +139,7 @@ export function renderUsagePanel(
 			theme,
 			onRenewWebToken,
 			webTokenRenewalPending,
+			labelWidth,
 		),
 	);
 	return renderPanel([header, ...rows]);
@@ -160,6 +167,7 @@ function renderProviderBlock(
 	theme: TextTheme,
 	onRenewWebToken?: () => void,
 	webTokenRenewalPending = false,
+	labelWidth?: number,
 ): JSX.Element {
 	const width = resolveWidth(config);
 	const providerCollapsed = collapsedProviderIds.has(view.id);
@@ -182,6 +190,7 @@ function renderProviderBlock(
 		config,
 		width,
 		showDetails,
+		labelWidth,
 	);
 	const titleEl = box(
 		{ width: "100%", onMouseDown: () => onToggleProvider(view.id) },

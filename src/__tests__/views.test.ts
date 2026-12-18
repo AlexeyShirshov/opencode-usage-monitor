@@ -17,6 +17,7 @@ import { normalizeDeepseekBalance } from "../providers/deepseek.js";
 import { normalizeZaiQuota } from "../providers/zai.js";
 import { getWindowSeverity, sortWindowsForDisplay } from "../severity.js";
 import { toggleProviderCollapse } from "../tui.js";
+import { windowValue } from "../views/common.js";
 import { providerToView } from "../views/index.js";
 import {
 	nowMs,
@@ -35,8 +36,35 @@ describe("vertical usage view spec", () => {
 		});
 		expect(rendered).not.toContain("plan");
 		expect(rendered).not.toContain("credits");
-		expect(rendered).toContain("5h    1%");
-		expect(rendered).toContain("week  0%");
+		expect(rendered).toContain("5h      1%");
+		expect(rendered).toContain("week    0%");
+	});
+
+	test("window value appends limit and elapsed-time vertical bars", () => {
+		const now = Date.now();
+		const value = windowValue({
+			id: "openai-primary",
+			label: "week",
+			kind: "rolling",
+			period: { kind: "rolling", durationMs: 604800000 },
+			usage: { kind: "percent", usedPercent: 72 },
+			percentage: 72,
+			resetAt: now + 331012000,
+		});
+		// 72% used -> ▆; ~45% of the window elapsed -> ▄
+		expect(value).toContain("72% ▆▄");
+	});
+
+	test("window value omits bars without a reset time", () => {
+		const value = windowValue({
+			id: "openai-primary",
+			label: "week",
+			kind: "rolling",
+			period: { kind: "rolling", durationMs: 604800000 },
+			usage: { kind: "percent", usedPercent: 72 },
+			percentage: 72,
+		});
+		expect(value).not.toContain("▆");
 	});
 
 	test("1b. OpenAI plan and credits appear only when details are enabled", () => {
@@ -238,7 +266,7 @@ describe("vertical usage view spec", () => {
 			.map((line) => line.text)
 			.join("\n");
 		expect(expanded.has(provider.id)).toBe(false);
-		expect(base).toContain("5h    1%");
+		expect(base).toContain("5h      1%");
 		expect(base).not.toContain("plan");
 		expect(base).not.toContain("credits");
 
@@ -277,7 +305,7 @@ describe("vertical usage view spec", () => {
 			TEST_WIDTH,
 		);
 		const fiveHour = lines.find((line) => line.text.includes("5h"));
-		expect(fiveHour?.text).toContain("5h    1%");
+		expect(fiveHour?.text).toContain("5h      1%");
 		expect(fiveHour?.text).not.toContain("reset");
 		expect(fiveHour?.suffix).toBe("reset 4h");
 	});

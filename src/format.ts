@@ -48,13 +48,14 @@ export function formatProviderMetrics(
 	view: ProviderUsageView,
 	config: Required<UsageMonitorConfig>,
 	width: number,
+	labelWidthOverride?: number,
 ): FormattedLine[] {
 	const visibleMetrics = visibleExpandedMetrics(view, config);
-	const labelWidth = metricLabelWidth(visibleMetrics);
+	const labelWidth = labelWidthOverride ?? metricLabelWidth(visibleMetrics);
 	const metricLines = visibleMetrics.map((metric) =>
 		formatMetric(metric, labelWidth, width),
 	);
-	const lastOk = formatLastOk(view, width);
+	const lastOk = formatLastOk(view, width, labelWidth);
 	return [...metricLines, ...(lastOk ? [lastOk] : [])];
 }
 
@@ -64,6 +65,7 @@ export function formatProviderMetricsForState(
 	config: Required<UsageMonitorConfig>,
 	width: number,
 	showDetails: boolean,
+	labelWidthOverride?: number,
 ): FormattedLine[] {
 	if (!showDetails) {
 		const baseMetrics = view.metrics.filter(
@@ -71,7 +73,7 @@ export function formatProviderMetricsForState(
 				metric.key.startsWith("window-") ||
 				shouldShowBaseSummaryMetric(metric, config),
 		);
-		const labelWidth = metricLabelWidth(baseMetrics);
+		const labelWidth = labelWidthOverride ?? metricLabelWidth(baseMetrics);
 		return baseMetrics.map((metric) => formatMetric(metric, labelWidth, width));
 	}
 
@@ -88,7 +90,7 @@ export function formatProviderMetricsForState(
 	);
 
 	const allVisible = [...windowMetrics, ...detailMetrics];
-	const labelWidth = metricLabelWidth(allVisible);
+	const labelWidth = labelWidthOverride ?? metricLabelWidth(allVisible);
 	return allVisible.map((metric) => {
 		const shouldMute = !metric.key.startsWith("window-") && metric.tone === undefined;
 		const line = formatMetric(metric, labelWidth, width);
@@ -134,6 +136,7 @@ export function formatHeader(
 export function formatLastOk(
 	view: ProviderUsageView,
 	width: number,
+	labelWidthOverride?: number,
 ): FormattedLine | undefined {
 	if (view.stale !== true && view.status !== "stale" && view.status !== "error")
 		return undefined;
@@ -142,7 +145,7 @@ export function formatLastOk(
 		text: formatMetricLine(
 			"last ok",
 			formatAge(view.fetchedAt),
-			metricLabelWidth([{ label: "last ok" }]),
+			labelWidthOverride ?? metricLabelWidth([{ label: "last ok" }]),
 			width,
 		),
 		severity: "muted",

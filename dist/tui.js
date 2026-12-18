@@ -628,8 +628,36 @@ function windowMetric(window, priority) {
     compact: true
   };
 }
+var VERTICAL_BAR_GLYPHS = "\u2591\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
+function verticalBarGlyph(percent) {
+  if (percent === undefined || !Number.isFinite(percent))
+    return "";
+  const clamped = Math.min(100, Math.max(0, percent));
+  const index = Math.round(clamped / 100 * (VERTICAL_BAR_GLYPHS.length - 1));
+  return VERTICAL_BAR_GLYPHS[index] ?? "";
+}
+function windowPercent(window) {
+  if (window.percentage !== undefined)
+    return window.percentage;
+  return window.usage?.kind === "percent" ? window.usage.usedPercent : undefined;
+}
+function elapsedPercent(window, nowMs = Date.now()) {
+  if (window.period.kind !== "rolling" || window.resetAt === undefined)
+    return;
+  const durationMs = window.period.durationMs;
+  if (!Number.isFinite(durationMs) || durationMs <= 0)
+    return;
+  const elapsed = (nowMs - (window.resetAt - durationMs)) / durationMs * 100;
+  return Math.min(100, Math.max(0, elapsed));
+}
 function windowValue(window) {
-  const main = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
+  const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
+  const percent = windowPercent(window);
+  const paddedMain = percent !== undefined && window.usage?.kind === "percent" ? mainBase.padStart(4) : mainBase;
+  const limitGlyph = verticalBarGlyph(percent);
+  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
+  const bars = limitGlyph && timeGlyph ? `${limitGlyph}${timeGlyph}` : "";
+  const main = bars ? `${paddedMain} ${bars}` : paddedMain;
   const suffix = [window.resetLabel ?? formatReset(window.resetAt)].filter((part) => part !== undefined && part.length > 0);
   return [main, ...suffix].join(" \xB7 ");
 }
@@ -733,10 +761,10 @@ function formatProviderTitle(view, collapsed, width) {
     severity: providerTitleSeverity(view)
   };
 }
-function formatProviderMetricsForState(view, config, width, showDetails) {
+function formatProviderMetricsForState(view, config, width, showDetails, labelWidthOverride) {
   if (!showDetails) {
     const baseMetrics = view.metrics.filter((metric) => metric.key.startsWith("window-") || shouldShowBaseSummaryMetric(metric, config));
-    const labelWidth = metricLabelWidth(baseMetrics);
+    const labelWidth = labelWidthOverride ?? metricLabelWidth(baseMetrics);
     return baseMetrics.map((metric) => formatMetric(metric, labelWidth, width));
   }
   const windowMetrics = view.metrics.filter((metric) => metric.key.startsWith("window-"));
@@ -750,7 +778,7 @@ function formatProviderMetricsForState(view, config, width, showDetails) {
     return true;
   });
   const allVisible = [...windowMetrics, ...detailMetrics];
-  const labelWidth = metricLabelWidth(allVisible);
+  const labelWidth = labelWidthOverride ?? metricLabelWidth(allVisible);
   return allVisible.map((metric) => {
     const shouldMute = !metric.key.startsWith("window-") && metric.tone === undefined;
     const line = formatMetric(metric, labelWidth, width);
@@ -4346,7 +4374,9 @@ function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, ex
   ]);
   if (collapsed || config.enabled === false)
     return renderPanel([header]);
-  const rows = orderedProviders(providers).map((provider) => renderProviderBlock(providerToView(provider), config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending));
+  const views = orderedProviders(providers).map((provider) => providerToView(provider));
+  const labelWidth = metricLabelWidth(views.flatMap((view) => view.metrics));
+  const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, labelWidth));
   return renderPanel([header, ...rows]);
 }
 function toggleProviderCollapse(current, clicked) {
@@ -4356,7 +4386,7 @@ function toggleProviderCollapse(current, clicked) {
   return new Set([...current, clicked]);
 }
 var toggleExpandedProviderId = toggleProviderCollapse;
-function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false) {
+function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, labelWidth) {
   const width = resolveWidth(config);
   const providerCollapsed = collapsedProviderIds.has(view.id);
   if (providerCollapsed) {
@@ -4368,7 +4398,7 @@ function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailI
   }
   const showDetails = expandedDetailIds.has(view.id);
   const titleLine = formatProviderTitle(view, false, width);
-  const metrics = formatProviderMetricsForState(view, config, width, showDetails);
+  const metrics = formatProviderMetricsForState(view, config, width, showDetails, labelWidth);
   const titleEl = box({ width: "100%", onMouseDown: () => onToggleProvider(view.id) }, renderLines([titleLine], theme));
   const metricEls = metrics.map((line) => box({ width: "100%", onMouseDown: () => onToggleDetails(view.id) }, renderLines([line], theme)));
   const renewEls = view.id === "openai" && onRenewWebToken && (view.status === "missing-auth" || view.status === "forbidden") ? [

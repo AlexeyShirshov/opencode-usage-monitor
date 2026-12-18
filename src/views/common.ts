@@ -38,8 +38,39 @@ export function windowMetric(window: StandardUsageWindow, priority: number): Usa
   };
 }
 
+const VERTICAL_BAR_GLYPHS = "░▁▂▃▄▅▆▇█";
+
+function verticalBarGlyph(percent: number | undefined): string {
+  if (percent === undefined || !Number.isFinite(percent)) return "";
+  const clamped = Math.min(100, Math.max(0, percent));
+  const index = Math.round((clamped / 100) * (VERTICAL_BAR_GLYPHS.length - 1));
+  return VERTICAL_BAR_GLYPHS[index] ?? "";
+}
+
+function windowPercent(window: StandardUsageWindow): number | undefined {
+  if (window.percentage !== undefined) return window.percentage;
+  return window.usage?.kind === "percent" ? window.usage.usedPercent : undefined;
+}
+
+function elapsedPercent(window: StandardUsageWindow, nowMs: number = Date.now()): number | undefined {
+  if (window.period.kind !== "rolling" || window.resetAt === undefined) return undefined;
+  const durationMs = window.period.durationMs;
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return undefined;
+  const elapsed = ((nowMs - (window.resetAt - durationMs)) / durationMs) * 100;
+  return Math.min(100, Math.max(0, elapsed));
+}
+
 export function windowValue(window: StandardUsageWindow): string {
-  const main = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
+  const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
+  const percent = windowPercent(window);
+  const paddedMain =
+    percent !== undefined && window.usage?.kind === "percent"
+      ? mainBase.padStart(4)
+      : mainBase;
+  const limitGlyph = verticalBarGlyph(percent);
+  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
+  const bars = limitGlyph && timeGlyph ? `${limitGlyph}${timeGlyph}` : "";
+  const main = bars ? `${paddedMain} ${bars}` : paddedMain;
   const suffix = [window.resetLabel ?? formatReset(window.resetAt)]
     .filter((part): part is string => part !== undefined && part.length > 0);
   return [main, ...suffix].join(" · ");
