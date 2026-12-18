@@ -90,13 +90,17 @@ export function formatProviderMetricsForState(
 		},
 	);
 
-	const allVisible = [...windowMetrics, ...detailMetrics];
-	const labelWidth = labelWidthOverride ?? metricLabelWidth(allVisible);
-	return allVisible.map((metric) => {
-		const shouldMute = !metric.key.startsWith("window-") && metric.tone === undefined;
-		const line = formatMetric(metric, labelWidth, width);
-		return shouldMute ? { ...line, severity: "muted" as const } : line;
-	});
+	const windowLabelWidth =
+		labelWidthOverride ?? metricLabelWidth(windowMetrics);
+	const detailLabelWidth = metricLabelWidth(detailMetrics);
+	return [
+		...windowMetrics.map((metric) => formatMetric(metric, windowLabelWidth, width)),
+		...detailMetrics.map((metric) => {
+			const shouldMute = metric.tone === undefined;
+			const line = formatMetric(metric, detailLabelWidth, width);
+			return shouldMute ? { ...line, severity: "muted" as const } : line;
+		}),
+	];
 }
 
 /** Format collapsed provider summary (single line) */
@@ -230,12 +234,20 @@ function formatMetric(
 		suffixBudget > 0 && suffix !== undefined
 			? truncateTo(suffix, suffixBudget)
 			: undefined;
-	const glyphIndex = 6 + labelWidth;
-	const glyphChar = text[glyphIndex];
+	const valueStart = 3 + labelWidth;
+	let glyphIndex = -1;
+	for (
+		let i = valueStart;
+		i < Math.min(text.length, valueStart + 6);
+		i++
+	) {
+		const ch = text[i];
+		if (ch === " ") continue;
+		if (ch !== undefined && VERTICAL_BAR_GLYPHS.includes(ch)) glyphIndex = i;
+		break;
+	}
 	const limitBar =
-		metric.limitTone !== undefined &&
-		glyphChar !== undefined &&
-		VERTICAL_BAR_GLYPHS.includes(glyphChar)
+		metric.limitTone !== undefined && glyphIndex >= 0
 			? { index: glyphIndex, tone: metric.limitTone }
 			: undefined;
 	return {

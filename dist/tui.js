@@ -564,7 +564,7 @@ function metricLabelWidth(metrics) {
 }
 function formatMetricLine(label, value, labelWidth, totalWidth) {
   const safeLabel = padRight(label, labelWidth);
-  return truncateSmart(`    ${safeLabel}  ${sanitizeLine(value)}`, totalWidth);
+  return truncateSmart(`  ${safeLabel} ${sanitizeLine(value)}`, totalWidth);
 }
 function formatProviderTitleLine(title, collapsed, summary, width) {
   const indicator = collapsed ? "\u25B6" : "\u25BC";
@@ -634,10 +634,10 @@ function windowMetric(window, priority) {
 }
 var VERTICAL_BAR_GLYPHS = "\u2591\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
 function verticalBarGlyph(percent) {
-  if (percent === undefined || !Number.isFinite(percent))
+  if (percent === undefined || !Number.isFinite(percent) || percent <= 0)
     return "";
   const clamped = Math.min(100, Math.max(0, percent));
-  const index = Math.round(clamped / 100 * (VERTICAL_BAR_GLYPHS.length - 1));
+  const index = Math.max(1, Math.round(clamped / 100 * (VERTICAL_BAR_GLYPHS.length - 1)));
   return VERTICAL_BAR_GLYPHS[index] ?? "";
 }
 function limitBarTone(limitPercent, timePercent) {
@@ -690,12 +690,16 @@ function elapsedPercent(window, nowMs = Date.now()) {
 function windowValue(window) {
   const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
   const percent = windowPercent(window);
-  const paddedMain = percent !== undefined && window.usage?.kind === "percent" ? mainBase.padStart(4) : mainBase;
   const limitGlyph = verticalBarGlyph(percent);
   const timeGlyph = verticalBarGlyph(elapsedPercent(window));
   const reset = window.resetLabel ?? formatReset(window.resetAt);
-  const suffix = reset !== undefined && reset.length > 0 ? timeGlyph ? `${timeGlyph} ${reset}` : reset : undefined;
-  let main = limitGlyph ? `${limitGlyph} ${paddedMain}` : paddedMain;
+  const suffix = reset !== undefined && reset.length > 0 ? timeGlyph ? `${timeGlyph} ${reset}` : `  ${reset}` : undefined;
+  let main;
+  if (percent !== undefined && window.usage?.kind === "percent") {
+    main = `${limitGlyph}${mainBase}`.padStart(5);
+  } else {
+    main = limitGlyph ? `${limitGlyph} ${mainBase}` : mainBase;
+  }
   if (suffix === undefined && timeGlyph)
     main = `${main} ${timeGlyph}`;
   return [main, suffix].filter((part) => part !== undefined && part.length > 0).join(" \xB7 ");
@@ -720,7 +724,7 @@ function splitMetricValue(fullValue) {
   if (dotIndex === -1)
     return { main: fullValue };
   const potentialSuffix = fullValue.slice(dotIndex + 3);
-  if (potentialSuffix.startsWith("reset ") || potentialSuffix.startsWith("expires ") || /^\S (reset |expires )/.test(potentialSuffix)) {
+  if (/^(?:\S\s)?\s*(reset|expires)\s/.test(potentialSuffix)) {
     return { main: fullValue.slice(0, dotIndex), suffix: potentialSuffix };
   }
   return { main: fullValue };
@@ -816,13 +820,16 @@ function formatProviderMetricsForState(view, config, width, showDetails, labelWi
       return false;
     return true;
   });
-  const allVisible = [...windowMetrics, ...detailMetrics];
-  const labelWidth = labelWidthOverride ?? metricLabelWidth(allVisible);
-  return allVisible.map((metric) => {
-    const shouldMute = !metric.key.startsWith("window-") && metric.tone === undefined;
-    const line = formatMetric(metric, labelWidth, width);
-    return shouldMute ? { ...line, severity: "muted" } : line;
-  });
+  const windowLabelWidth = labelWidthOverride ?? metricLabelWidth(windowMetrics);
+  const detailLabelWidth = metricLabelWidth(detailMetrics);
+  return [
+    ...windowMetrics.map((metric) => formatMetric(metric, windowLabelWidth, width)),
+    ...detailMetrics.map((metric) => {
+      const shouldMute = metric.tone === undefined;
+      const line = formatMetric(metric, detailLabelWidth, width);
+      return shouldMute ? { ...line, severity: "muted" } : line;
+    })
+  ];
 }
 function formatCollapsedSummary(view, width) {
   const summary = compactSummary(view.metrics) ?? view.summary ?? view.status;
@@ -866,9 +873,17 @@ function formatMetric(metric, labelWidth, width) {
   const text = formatMetricLine(metric.label, main, labelWidth, width);
   const suffixBudget = suffix === undefined ? 0 : Math.max(0, width - text.length - 3);
   const visibleSuffix = suffixBudget > 0 && suffix !== undefined ? truncateTo(suffix, suffixBudget) : undefined;
-  const glyphIndex = 6 + labelWidth;
-  const glyphChar = text[glyphIndex];
-  const limitBar = metric.limitTone !== undefined && glyphChar !== undefined && VERTICAL_BAR_GLYPHS.includes(glyphChar) ? { index: glyphIndex, tone: metric.limitTone } : undefined;
+  const valueStart = 3 + labelWidth;
+  let glyphIndex = -1;
+  for (let i = valueStart;i < Math.min(text.length, valueStart + 6); i++) {
+    const ch = text[i];
+    if (ch === " ")
+      continue;
+    if (ch !== undefined && VERTICAL_BAR_GLYPHS.includes(ch))
+      glyphIndex = i;
+    break;
+  }
+  const limitBar = metric.limitTone !== undefined && glyphIndex >= 0 ? { index: glyphIndex, tone: metric.limitTone } : undefined;
   return {
     text,
     severity: toneToSeverity(metric.tone),
@@ -4418,7 +4433,7 @@ function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, ex
   if (collapsed || config.enabled === false)
     return renderPanel([header]);
   const views = orderedProviders(providers).map((provider) => providerToView(provider));
-  const labelWidth = metricLabelWidth(views.flatMap((view) => view.metrics));
+  const labelWidth = metricLabelWidth(views.flatMap((view) => view.metrics.filter((metric) => metric.key.startsWith("window-") || metric.key === "status" || metric.key === "plan")));
   const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, labelWidth));
   return renderPanel([header, ...rows]);
 }

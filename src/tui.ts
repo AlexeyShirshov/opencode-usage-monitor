@@ -126,7 +126,14 @@ export function renderUsagePanel(
 		providerToView(provider),
 	);
 	const labelWidth = metricLabelWidth(
-		views.flatMap((view) => view.metrics),
+		views.flatMap((view) =>
+			view.metrics.filter(
+				(metric) =>
+					metric.key.startsWith("window-") ||
+					metric.key === "status" ||
+					metric.key === "plan",
+			),
+		),
 	);
 	const rows = views.map((view) =>
 		renderProviderBlock(

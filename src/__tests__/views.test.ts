@@ -36,8 +36,8 @@ describe("vertical usage view spec", () => {
 		});
 		expect(rendered).not.toContain("plan");
 		expect(rendered).not.toContain("credits");
-		expect(rendered).toContain("5h    ░   1%");
-		expect(rendered).toContain("week  ░   0%");
+		expect(rendered).toContain("5h     ▁1%");
+		expect(rendered).toContain("week    0%");
 	});
 
 	test("window value appends limit and elapsed-time vertical bars", () => {
@@ -52,7 +52,7 @@ describe("vertical usage view spec", () => {
 			resetAt: now + 331012000,
 		});
 		// limit bar left of percent, time bar left of reset
-		expect(value).toContain("▆  72% · ▄ reset");
+		expect(value).toContain("▆72% · ▄ reset");
 	});
 
 	test("window value shows limit fill only without a reset time", () => {
@@ -64,7 +64,7 @@ describe("vertical usage view spec", () => {
 			usage: { kind: "percent", usedPercent: 72 },
 			percentage: 72,
 		});
-		expect(value).toContain("▆  72%");
+		expect(value).toContain("▆72%");
 	});
 
 	test("limit bar tone follows limit minus elapsed time", () => {
@@ -95,7 +95,7 @@ describe("vertical usage view spec", () => {
 			resetAt: now + 302400000, // half of the week elapsed
 		});
 		// 50% elapsed -> time bar at half height left of reset
-		expect(value).toContain("▁  10% · ▄ reset");
+		expect(value).toContain("▁10% · ▄ reset");
 	});
 
 	test("calendar billing month window shows a time bar left of reset", () => {
@@ -110,7 +110,7 @@ describe("vertical usage view spec", () => {
 			resetAt: now + 864000000, // ~10 days left of a ~month window
 		});
 		// ~66% elapsed -> time bar left of reset
-		expect(value).toContain("░   5% · ▅ reset");
+		expect(value).toContain("▁5% · ▅ reset");
 	});
 
 	test("1b. OpenAI plan and credits appear only when details are enabled", () => {
@@ -118,7 +118,7 @@ describe("vertical usage view spec", () => {
 			...CONFIG_DEFAULTS,
 			show_details: true,
 		});
-		expect(rendered).toContain("plan        prolite");
+		expect(rendered).toContain("plan       prolite");
 		expect(rendered).toContain("credits b");
 		expect(rendered).toContain("has credi");
 	});
@@ -137,9 +137,9 @@ describe("vertical usage view spec", () => {
 			show_details: false,
 		});
 		expect(rendered).not.toContain("plan");
-		expect(rendered).toContain("week   ▆ 123/200 tokens");
-		expect(rendered).toContain("5h     ▂ 80/4K seconds");
-		expect(rendered).toContain("month  ░ 0/4K tokens");
+		expect(rendered).toContain("week  ▆ 123/200 tokens");
+		expect(rendered).toContain("5h    ▂ 80/4K seconds");
+		expect(rendered).toContain("month 0/4K tokens");
 	});
 
 	test("3b. Z.AI plan appears only when details are enabled", () => {
@@ -147,8 +147,8 @@ describe("vertical usage view spec", () => {
 			...CONFIG_DEFAULTS,
 			show_details: true,
 		});
-		expect(rendered).toContain("plan     max");
-		expect(rendered).toContain("glm-5.1  123 usage");
+		expect(rendered).toContain("plan    max");
+		expect(rendered).toContain("glm-5.1 123 usage");
 	});
 
 	test("4. Unknown fields in Z.AI limits[] are ignored", () => {
@@ -312,7 +312,7 @@ describe("vertical usage view spec", () => {
 			.map((line) => line.text)
 			.join("\n");
 		expect(expanded.has(provider.id)).toBe(false);
-		expect(base).toContain("5h    ░   1%");
+		expect(base).toContain("5h     ▁1%");
 		expect(base).not.toContain("plan");
 		expect(base).not.toContain("credits");
 
@@ -325,7 +325,7 @@ describe("vertical usage view spec", () => {
 		)
 			.map((line) => line.text)
 			.join("\n");
-		expect(details).toContain("plan        prolite");
+		expect(details).toContain("plan       prolite");
 		expect(details).toContain("credits b");
 
 		const detailsClosed = toggleProviderCollapse(detailsOpen, provider.id);
@@ -351,12 +351,12 @@ describe("vertical usage view spec", () => {
 			TEST_WIDTH,
 		);
 		const fiveHour = lines.find((line) => line.text.includes("5h"));
-		expect(fiveHour?.text).toContain("5h    ░   1%");
+		expect(fiveHour?.text).toContain("5h     ▁1%");
 		expect(fiveHour?.text).not.toContain("reset");
 		expect(fiveHour?.suffix).toBe("▂ reset 4h");
 		expect(fiveHour?.limitBar?.tone).toBe("good");
 		if (fiveHour?.limitBar) {
-			expect(fiveHour.text[fiveHour.limitBar.index]).toBe("░");
+			expect(fiveHour.text[fiveHour.limitBar.index]).toBe("▁");
 		}
 	});
 
