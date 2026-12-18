@@ -231,19 +231,63 @@ function renderProviderBlock(
 	]);
 }
 
+function limitBarColor(
+	tone: "good" | "warn" | "bad",
+	theme: TextTheme,
+): unknown {
+	if (tone === "good") return theme.success ?? "#22c55e";
+	if (tone === "warn") return theme.accent ?? "#eab308";
+	return theme.error ?? theme.accent ?? "#ef4444";
+}
+
+function mainTextNodes(
+	line: FormattedLine,
+	mainColor: unknown,
+	theme: TextTheme,
+): JSX.Element[] {
+	const bar = line.limitBar;
+	if (!bar || bar.index < 0 || bar.index >= line.text.length) {
+		return [
+			text({ fg: mainColor }, [
+				truncateTo(line.text, line.text.length),
+			]),
+		];
+	}
+	const before = line.text.slice(0, bar.index);
+	const glyph = line.text[bar.index] ?? "";
+	const after = line.text.slice(bar.index + 1);
+	const nodes: JSX.Element[] = [];
+	if (before.length > 0) {
+		nodes.push(text({ fg: mainColor }, [truncateTo(before, before.length)]));
+	}
+	nodes.push(
+		text({ fg: limitBarColor(bar.tone, theme) }, [
+			truncateTo(glyph, glyph.length),
+		]),
+	);
+	if (after.length > 0) {
+		nodes.push(text({ fg: mainColor }, [truncateTo(after, after.length)]));
+	}
+	return nodes;
+}
+
 function renderLines(lines: FormattedLine[], theme: TextTheme): JSX.Element[] {
 	return lines.map((line) => {
+		const mainNodes = mainTextNodes(
+			line,
+			colorForSeverity(line.severity, theme),
+			theme,
+		);
 		if (line.suffix) {
 			return box({ flexDirection: "row" }, [
-				text({ fg: colorForSeverity(line.severity, theme) }, [
-					truncateTo(line.text, line.text.length),
-				]),
+				...mainNodes,
 				text({ fg: theme.textMuted }, [
 					truncateTo(` · ${line.suffix}`, line.suffix.length + 3),
 				]),
 			]);
 		}
-		return renderText(line.text, colorForSeverity(line.severity, theme));
+		if (mainNodes.length === 1) return mainNodes[0];
+		return box({ flexDirection: "row" }, mainNodes);
 	});
 }
 
@@ -462,7 +506,11 @@ type ResolvedThemeLike = {
 	text: {
 		base: unknown;
 		muted: unknown;
-		feedback: { warning: { base: unknown }; error: { base: unknown } };
+		feedback: {
+			warning: { base: unknown };
+			error: { base: unknown };
+			success?: { base: unknown };
+		};
 	};
 	background: { base: unknown };
 	border: { base: unknown };
@@ -474,6 +522,7 @@ function textThemeFrom(theme: ResolvedThemeLike): TextTheme {
 		textMuted: theme.text.muted,
 		accent: theme.text.feedback.warning.base,
 		error: theme.text.feedback.error.base,
+		success: theme.text.feedback.success?.base,
 		background: theme.background.base,
 		borderActive: theme.border.base,
 	};

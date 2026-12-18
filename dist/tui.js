@@ -619,36 +619,37 @@ function toViewStatus(status) {
   return status;
 }
 function windowMetric(window, priority) {
+  const severity = severityTone(window.severity ?? getWindowSeverity(window));
+  const percent = windowPercent(window);
+  const limitTone = limitBarTone(percent, elapsedPercent(window)) ?? (percent === undefined ? undefined : severity === "bad" ? "bad" : severity === "warn" ? "warn" : "good");
   return {
     key: `window-${window.id}`,
     label: window.label,
     value: windowValue(window),
-    tone: severityTone(window.severity ?? getWindowSeverity(window)),
+    tone: severity,
     priority,
-    compact: true
+    compact: true,
+    ...limitTone ? { limitTone } : {}
   };
 }
-var BRAILLE_ROWS = [
-  { fill: 1 | 8, grid: 8 },
-  { fill: 2 | 16, grid: 2 },
-  { fill: 4 | 32, grid: 32 },
-  { fill: 64 | 128, grid: 64 }
-];
-function stackedBarGlyph(limitPercent, timePercent) {
-  if ((limitPercent === undefined || !Number.isFinite(limitPercent)) && (timePercent === undefined || !Number.isFinite(timePercent))) {
+var VERTICAL_BAR_GLYPHS = "\u2591\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
+function verticalBarGlyph(percent) {
+  if (percent === undefined || !Number.isFinite(percent))
     return "";
+  const clamped = Math.min(100, Math.max(0, percent));
+  const index = Math.round(clamped / 100 * (VERTICAL_BAR_GLYPHS.length - 1));
+  return VERTICAL_BAR_GLYPHS[index] ?? "";
+}
+function limitBarTone(limitPercent, timePercent) {
+  if (limitPercent === undefined || !Number.isFinite(limitPercent) || timePercent === undefined || !Number.isFinite(timePercent)) {
+    return;
   }
-  let bits = 0;
-  BRAILLE_ROWS.forEach((row, rowIndex) => {
-    const quarter = BRAILLE_ROWS.length - 1 - rowIndex;
-    const midpoint = (quarter + 0.5) * (100 / BRAILLE_ROWS.length);
-    if (limitPercent !== undefined && Number.isFinite(limitPercent) && midpoint <= limitPercent) {
-      bits |= row.fill;
-    } else if (timePercent !== undefined && Number.isFinite(timePercent) && midpoint <= timePercent) {
-      bits |= row.grid;
-    }
-  });
-  return String.fromCodePoint(10240 + bits);
+  const diff = limitPercent - timePercent;
+  if (diff <= 0)
+    return "good";
+  if (diff <= 10)
+    return "warn";
+  return "bad";
 }
 function windowPercent(window) {
   if (window.percentage !== undefined)
@@ -690,10 +691,13 @@ function windowValue(window) {
   const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
   const percent = windowPercent(window);
   const paddedMain = percent !== undefined && window.usage?.kind === "percent" ? mainBase.padStart(4) : mainBase;
-  const glyph = stackedBarGlyph(percent, elapsedPercent(window));
+  const limitGlyph = verticalBarGlyph(percent);
+  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
   const reset = window.resetLabel ?? formatReset(window.resetAt);
-  const suffix = reset !== undefined && reset.length > 0 ? glyph ? `${glyph} ${reset}` : reset : undefined;
-  const main = suffix === undefined && glyph ? `${paddedMain} ${glyph}` : paddedMain;
+  const suffix = reset !== undefined && reset.length > 0 ? timeGlyph ? `${timeGlyph} ${reset}` : reset : undefined;
+  let main = limitGlyph ? `${limitGlyph} ${paddedMain}` : paddedMain;
+  if (suffix === undefined && timeGlyph)
+    main = `${main} ${timeGlyph}`;
   return [main, suffix].filter((part) => part !== undefined && part.length > 0).join(" \xB7 ");
 }
 function providerDetailsToMetrics(details) {
@@ -862,10 +866,14 @@ function formatMetric(metric, labelWidth, width) {
   const text = formatMetricLine(metric.label, main, labelWidth, width);
   const suffixBudget = suffix === undefined ? 0 : Math.max(0, width - text.length - 3);
   const visibleSuffix = suffixBudget > 0 && suffix !== undefined ? truncateTo(suffix, suffixBudget) : undefined;
+  const glyphIndex = 6 + labelWidth;
+  const glyphChar = text[glyphIndex];
+  const limitBar = metric.limitTone !== undefined && glyphChar !== undefined && VERTICAL_BAR_GLYPHS.includes(glyphChar) ? { index: glyphIndex, tone: metric.limitTone } : undefined;
   return {
     text,
     severity: toneToSeverity(metric.tone),
-    ...visibleSuffix === undefined ? {} : { suffix: visibleSuffix }
+    ...visibleSuffix === undefined ? {} : { suffix: visibleSuffix },
+    ...limitBar ? { limitBar } : {}
   };
 }
 function providerTitleSeverity(view) {
@@ -4450,19 +4458,51 @@ function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailI
     ...renewEls
   ]);
 }
+function limitBarColor(tone, theme) {
+  if (tone === "good")
+    return theme.success ?? "#22c55e";
+  if (tone === "warn")
+    return theme.accent ?? "#eab308";
+  return theme.error ?? theme.accent ?? "#ef4444";
+}
+function mainTextNodes(line, mainColor, theme) {
+  const bar = line.limitBar;
+  if (!bar || bar.index < 0 || bar.index >= line.text.length) {
+    return [
+      text({ fg: mainColor }, [
+        truncateTo(line.text, line.text.length)
+      ])
+    ];
+  }
+  const before = line.text.slice(0, bar.index);
+  const glyph = line.text[bar.index] ?? "";
+  const after = line.text.slice(bar.index + 1);
+  const nodes = [];
+  if (before.length > 0) {
+    nodes.push(text({ fg: mainColor }, [truncateTo(before, before.length)]));
+  }
+  nodes.push(text({ fg: limitBarColor(bar.tone, theme) }, [
+    truncateTo(glyph, glyph.length)
+  ]));
+  if (after.length > 0) {
+    nodes.push(text({ fg: mainColor }, [truncateTo(after, after.length)]));
+  }
+  return nodes;
+}
 function renderLines(lines, theme) {
   return lines.map((line) => {
+    const mainNodes = mainTextNodes(line, colorForSeverity(line.severity, theme), theme);
     if (line.suffix) {
       return box({ flexDirection: "row" }, [
-        text({ fg: colorForSeverity(line.severity, theme) }, [
-          truncateTo(line.text, line.text.length)
-        ]),
+        ...mainNodes,
         text({ fg: theme.textMuted }, [
           truncateTo(` \xB7 ${line.suffix}`, line.suffix.length + 3)
         ])
       ]);
     }
-    return renderText(line.text, colorForSeverity(line.severity, theme));
+    if (mainNodes.length === 1)
+      return mainNodes[0];
+    return box({ flexDirection: "row" }, mainNodes);
   });
 }
 function renderText(value, color) {
@@ -4617,6 +4657,7 @@ function textThemeFrom(theme) {
     textMuted: theme.text.muted,
     accent: theme.text.feedback.warning.base,
     error: theme.text.feedback.error.base,
+    success: theme.text.feedback.success?.base,
     background: theme.background.base,
     borderActive: theme.border.base
   };

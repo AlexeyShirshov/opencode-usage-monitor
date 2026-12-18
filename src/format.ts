@@ -8,13 +8,14 @@ import {
 	truncateTo,
 } from "./layout.js";
 import type { UsageMonitorConfig, UsageSeverity } from "./providers/types.js";
-import { splitMetricValue } from "./views/common.js";
+import { splitMetricValue, VERTICAL_BAR_GLYPHS } from "./views/common.js";
 import type { ProviderUsageView, UsageMetric } from "./views/types.js";
 
 export type FormattedLine = {
 	text: string;
 	severity: UsageSeverity;
 	suffix?: string;
+	limitBar?: { index: number; tone: "good" | "warn" | "bad" };
 };
 
 const DEBUG_METRIC_PREFIXES = ["debug-", "raw-"];
@@ -229,10 +230,19 @@ function formatMetric(
 		suffixBudget > 0 && suffix !== undefined
 			? truncateTo(suffix, suffixBudget)
 			: undefined;
+	const glyphIndex = 6 + labelWidth;
+	const glyphChar = text[glyphIndex];
+	const limitBar =
+		metric.limitTone !== undefined &&
+		glyphChar !== undefined &&
+		VERTICAL_BAR_GLYPHS.includes(glyphChar)
+			? { index: glyphIndex, tone: metric.limitTone }
+			: undefined;
 	return {
 		text,
 		severity: toneToSeverity(metric.tone),
 		...(visibleSuffix === undefined ? {} : { suffix: visibleSuffix }),
+		...(limitBar ? { limitBar } : {}),
 	};
 }
 

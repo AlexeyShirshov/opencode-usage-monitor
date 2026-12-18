@@ -7,6 +7,7 @@ export type UsageMetric = {
     priority: number;
     compact?: boolean;
     detailOnly?: boolean;
+    limitTone?: "good" | "warn" | "bad";
 };
 export type ProviderUsageView = {
     id: string;
@@ -26,5 +27,6 @@ export type TextTheme = {
     text: unknown;
     textMuted: unknown;
     error?: unknown;
+    success?: unknown;
 };
 //# sourceMappingURL=types.d.ts.map

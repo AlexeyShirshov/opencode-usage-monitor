@@ -28,47 +28,55 @@ export function toViewStatus(status: StandardUsageProvider["status"]): ViewStatu
 }
 
 export function windowMetric(window: StandardUsageWindow, priority: number): UsageMetric {
+  const severity = severityTone(window.severity ?? getWindowSeverity(window));
+  const percent = windowPercent(window);
+  const limitTone =
+    limitBarTone(percent, elapsedPercent(window)) ??
+    (percent === undefined
+      ? undefined
+      : severity === "bad"
+        ? "bad"
+        : severity === "warn"
+          ? "warn"
+          : "good");
   return {
     key: `window-${window.id}`,
     label: window.label,
     value: windowValue(window),
-    tone: severityTone(window.severity ?? getWindowSeverity(window)),
+    tone: severity,
     priority,
     compact: true,
+    ...(limitTone ? { limitTone } : {}),
   };
 }
 
-// One-column stacked bar in a single braille cell (quarters, bottom-up):
-// limit zone = both dots (fill), time-only zone = one alternating dot (grid),
-// above both levels = blank. If limit >= time the grid is covered by the fill.
-const BRAILLE_ROWS = [
-  { fill: 0x01 | 0x08, grid: 0x08 }, // top quarter
-  { fill: 0x02 | 0x10, grid: 0x02 },
-  { fill: 0x04 | 0x20, grid: 0x20 },
-  { fill: 0x40 | 0x80, grid: 0x40 }, // bottom quarter
-] as const;
+export const VERTICAL_BAR_GLYPHS = "░▁▂▃▄▅▆▇█";
 
-function stackedBarGlyph(
+export function verticalBarGlyph(percent: number | undefined): string {
+  if (percent === undefined || !Number.isFinite(percent)) return "";
+  const clamped = Math.min(100, Math.max(0, percent));
+  const index = Math.round((clamped / 100) * (VERTICAL_BAR_GLYPHS.length - 1));
+  return VERTICAL_BAR_GLYPHS[index] ?? "";
+}
+
+// Limit bar color vs elapsed time: green when limit <= time, yellow when the
+// limit is ahead by at most 10 percentage points, red beyond that.
+export function limitBarTone(
   limitPercent: number | undefined,
   timePercent: number | undefined,
-): string {
+): "good" | "warn" | "bad" | undefined {
   if (
-    (limitPercent === undefined || !Number.isFinite(limitPercent)) &&
-    (timePercent === undefined || !Number.isFinite(timePercent))
+    limitPercent === undefined ||
+    !Number.isFinite(limitPercent) ||
+    timePercent === undefined ||
+    !Number.isFinite(timePercent)
   ) {
-    return "";
+    return undefined;
   }
-  let bits = 0;
-  BRAILLE_ROWS.forEach((row, rowIndex) => {
-    const quarter = BRAILLE_ROWS.length - 1 - rowIndex; // 0 = bottom
-    const midpoint = (quarter + 0.5) * (100 / BRAILLE_ROWS.length);
-    if (limitPercent !== undefined && Number.isFinite(limitPercent) && midpoint <= limitPercent) {
-      bits |= row.fill;
-    } else if (timePercent !== undefined && Number.isFinite(timePercent) && midpoint <= timePercent) {
-      bits |= row.grid;
-    }
-  });
-  return String.fromCodePoint(0x2800 + bits);
+  const diff = limitPercent - timePercent;
+  if (diff <= 0) return "good";
+  if (diff <= 10) return "warn";
+  return "bad";
 }
 
 function windowPercent(window: StandardUsageWindow): number | undefined {
@@ -112,15 +120,17 @@ export function windowValue(window: StandardUsageWindow): string {
     percent !== undefined && window.usage?.kind === "percent"
       ? mainBase.padStart(4)
       : mainBase;
-  const glyph = stackedBarGlyph(percent, elapsedPercent(window));
+  const limitGlyph = verticalBarGlyph(percent);
+  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
   const reset = window.resetLabel ?? formatReset(window.resetAt);
   const suffix =
     reset !== undefined && reset.length > 0
-      ? glyph
-        ? `${glyph} ${reset}`
+      ? timeGlyph
+        ? `${timeGlyph} ${reset}`
         : reset
       : undefined;
-  const main = suffix === undefined && glyph ? `${paddedMain} ${glyph}` : paddedMain;
+  let main = limitGlyph ? `${limitGlyph} ${paddedMain}` : paddedMain;
+  if (suffix === undefined && timeGlyph) main = `${main} ${timeGlyph}`;
   return [main, suffix]
     .filter((part): part is string => part !== undefined && part.length > 0)
     .join(" · ");

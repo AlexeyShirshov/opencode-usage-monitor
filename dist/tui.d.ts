@@ -28,6 +28,9 @@ type ResolvedThemeLike = {
             error: {
                 base: unknown;
             };
+            success?: {
+                base: unknown;
+            };
         };
     };
     background: {
