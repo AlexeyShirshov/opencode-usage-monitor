@@ -47,13 +47,11 @@ export function startWebTokenRenewalSession(
 			return;
 		}
 
-		const port = session.port;
-
 		if (req.method === "GET" && req.url === `/renew/${secret}`) {
-			const snippet = renewSnippet(port, secret);
+			const snippet = renewSnippet();
 			const bookmarklet = `javascript:${encodeURIComponent(snippet)}`;
 			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-			res.end(renewalPage(snippet, bookmarklet));
+			res.end(renewalPage(snippet, bookmarklet, secret));
 			return;
 		}
 
@@ -138,30 +136,65 @@ export function startWebTokenRenewalSession(
 	return session;
 }
 
-function renewSnippet(port: number, secret: string): string {
+// The snippet runs on chatgpt.com, whose Content Security Policy
+// (connect-src) blocks fetch() to 127.0.0.1 outright, so it must not POST
+// to the renewal server directly. Instead it copies the session token to
+// the clipboard; the user pastes it into the renewal page, which POSTs it
+// to itself (same origin, no CSP restriction on this served page).
+function renewSnippet(): string {
 	return [
 		"(async () => {",
 		"  const s = await (await fetch('/api/auth/session')).json();",
-		`  const r = await fetch('http://127.0.0.1:${port}/token/${secret}', {`,
-		"    method: 'POST',",
-		"    headers: { 'Content-Type': 'application/json' },",
-		"    body: JSON.stringify({ accessToken: s.accessToken }),",
-		"  });",
-		"  alert('usage-monitor web token ' + (r.ok ? 'saved' : 'failed: ' + r.status));",
+		"  if (!s.accessToken) {",
+		"    alert('usage-monitor: no accessToken in session - make sure you are logged in to chatgpt.com.');",
+		"    return;",
+		"  }",
+		"  try {",
+		"    await navigator.clipboard.writeText(s.accessToken);",
+		"    alert('usage-monitor web token copied to clipboard. Paste it into the renewal page and click Save token.');",
+		"  } catch {",
+		"    prompt('usage-monitor: clipboard copy failed. Copy this web token, then paste it into the renewal page:', s.accessToken);",
+		"  }",
 		"})();",
 	].join("\n");
 }
 
-function renewalPage(snippet: string, bookmarklet: string): string {
+function renewalPage(snippet: string, bookmarklet: string, secret: string): string {
 	return [
 		"<!doctype html><html><head><meta charset=\"utf-8\">",
 		"<title>Usage Monitor - renew OpenAI web token</title></head><body>",
 		"<h1>Renew OpenAI web token</h1>",
 		"<p>1. <a href=\"https://chatgpt.com/\" target=\"_blank\" rel=\"noreferrer\">Open chatgpt.com</a> while logged in.</p>",
-		"<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below:</p>",
+		"<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below. It copies your session token to the clipboard. (chatgpt.com blocks pages from calling 127.0.0.1 directly under its Content Security Policy, so the token travels via the clipboard instead of a network request from chatgpt.com.)</p>",
 		`<pre>${escapeHtml(snippet)}</pre>`,
 		`<p>Or drag this bookmarklet to your bookmarks bar and click it on chatgpt.com: <a href="${escapeHtml(bookmarklet)}">Renew usage-monitor token</a></p>`,
-		"<p>3. The token is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+		"<p>3. Paste the copied token into the box below and click Save token. It is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+		`<p><textarea id="token" rows="3" cols="80" autofocus placeholder="Paste the copied web token here"></textarea></p>`,
+		`<p><button id="save" type="button">Save token</button></p>`,
+		`<p id="status"></p>`,
+		`<script>
+document.getElementById('save').addEventListener('click', async () => {
+  const status = document.getElementById('status');
+  const token = document.getElementById('token').value.trim();
+  if (!token) {
+    status.textContent = 'Paste the copied web token first.';
+    return;
+  }
+  try {
+    const r = await fetch(${JSON.stringify(`/token/${secret}`)}, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessToken: token }),
+    });
+    const data = await r.json().catch(() => ({}));
+    status.textContent = r.ok
+      ? 'Saved' + (data.expiresAt ? ' (expires ' + data.expiresAt + ')' : '') + '. You can close this tab.'
+      : 'Failed: ' + (data.error || r.status);
+  } catch (error) {
+    status.textContent = 'Failed: ' + error;
+  }
+});
+</script>`,
 		"</body></html>",
 	].join("\n");
 }
