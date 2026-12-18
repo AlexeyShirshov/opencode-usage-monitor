@@ -560,7 +560,7 @@ function formatCurrency(value, currency) {
 }
 function metricLabelWidth(metrics) {
   const maxLabel = metrics.reduce((max, metric) => Math.max(max, sanitizeLine(metric.label).length), 0);
-  return Math.min(10, Math.max(4, maxLabel));
+  return Math.min(12, Math.max(4, maxLabel + 2));
 }
 function formatMetricLine(label, value, labelWidth, totalWidth) {
   const safeLabel = padRight(label, labelWidth);

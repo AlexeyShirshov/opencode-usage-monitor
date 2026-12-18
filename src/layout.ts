@@ -124,7 +124,7 @@ export function formatStaleSuffix(fetchedAtMs: number | undefined, nowMs: number
 /** Compute label column width from visible metrics. min 4, max 10 */
 export function metricLabelWidth(metrics: Pick<UsageMetric, "label">[]): number {
   const maxLabel = metrics.reduce((max, metric) => Math.max(max, sanitizeLine(metric.label).length), 0);
-  return Math.min(10, Math.max(4, maxLabel));
+  return Math.min(12, Math.max(4, maxLabel + 2));
 }
 
 /** Format a metric line: "    label      value" */

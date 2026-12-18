@@ -36,8 +36,8 @@ describe("vertical usage view spec", () => {
 		});
 		expect(rendered).not.toContain("plan");
 		expect(rendered).not.toContain("credits");
-		expect(rendered).toContain("5h   ▁  1%");
-		expect(rendered).toContain("week   0%");
+		expect(rendered).toContain("5h     ▁  1%");
+		expect(rendered).toContain("week     0%");
 	});
 
 	test("window value appends limit and elapsed-time vertical bars", () => {
@@ -118,7 +118,7 @@ describe("vertical usage view spec", () => {
 			...CONFIG_DEFAULTS,
 			show_details: true,
 		});
-		expect(rendered).toContain("plan       prolite");
+		expect(rendered).toContain("plan         prolite");
 		expect(rendered).toContain("credits b");
 		expect(rendered).toContain("has credi");
 	});
@@ -137,9 +137,9 @@ describe("vertical usage view spec", () => {
 			show_details: false,
 		});
 		expect(rendered).not.toContain("plan");
-		expect(rendered).toContain("week  ▆ 123/200 tokens");
-		expect(rendered).toContain("5h    ▂ 80/4K seconds");
-		expect(rendered).toContain("month 0/4K tokens");
+		expect(rendered).toContain("week    ▆ 123/200 tokens");
+		expect(rendered).toContain("5h      ▂ 80/4K seconds");
+		expect(rendered).toContain("month   0/4K tokens");
 	});
 
 	test("3b. Z.AI plan appears only when details are enabled", () => {
@@ -147,8 +147,8 @@ describe("vertical usage view spec", () => {
 			...CONFIG_DEFAULTS,
 			show_details: true,
 		});
-		expect(rendered).toContain("plan    max");
-		expect(rendered).toContain("glm-5.1 123 usage");
+		expect(rendered).toContain("plan      max");
+		expect(rendered).toContain("glm-5.1   123 usage");
 	});
 
 	test("4. Unknown fields in Z.AI limits[] are ignored", () => {
@@ -312,7 +312,7 @@ describe("vertical usage view spec", () => {
 			.map((line) => line.text)
 			.join("\n");
 		expect(expanded.has(provider.id)).toBe(false);
-		expect(base).toContain("5h   ▁  1%");
+		expect(base).toContain("5h     ▁  1%");
 		expect(base).not.toContain("plan");
 		expect(base).not.toContain("credits");
 
@@ -325,7 +325,7 @@ describe("vertical usage view spec", () => {
 		)
 			.map((line) => line.text)
 			.join("\n");
-		expect(details).toContain("plan       prolite");
+		expect(details).toContain("plan         prolite");
 		expect(details).toContain("credits b");
 
 		const detailsClosed = toggleProviderCollapse(detailsOpen, provider.id);
@@ -351,7 +351,7 @@ describe("vertical usage view spec", () => {
 			TEST_WIDTH,
 		);
 		const fiveHour = lines.find((line) => line.text.includes("5h"));
-		expect(fiveHour?.text).toContain("5h   ▁  1%");
+		expect(fiveHour?.text).toContain("5h     ▁  1%");
 		expect(fiveHour?.text).not.toContain("reset");
 		expect(fiveHour?.suffix).toBe("▂ reset 4h");
 		expect(fiveHour?.limitBar?.tone).toBe("good");

@@ -36,7 +36,7 @@ describe("OpenAI Codex reset credits", () => {
 		});
 
 		expect(requests).toEqual(["https://chatgpt.com/backend-api/wham/usage"]);
-		expect(renderedMetrics(provider)).toContain("resets 2");
+		expect(renderedMetrics(provider)).toContain("resets   2");
 	});
 
 	test("fetches and renders the nearest expiry only when explicitly enabled", async () => {
@@ -67,7 +67,7 @@ describe("OpenAI Codex reset credits", () => {
 			"https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
 		]);
 		expect(resetLine).toMatchObject({
-			text: "    resets 2",
+			text: "    resets   2",
 			suffix: "expires 5d",
 			severity: "normal",
 		});
@@ -106,7 +106,7 @@ describe("OpenAI Codex reset credits", () => {
 		});
 
 		expect(provider.status).toBe("ready");
-		expect(renderedMetrics(provider)).toContain("resets 2");
+		expect(renderedMetrics(provider)).toContain("resets   2");
 		expect(renderedMetrics(provider)).not.toContain("expires");
 	});
 

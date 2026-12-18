@@ -44,7 +44,7 @@ describe("layout pure functions", () => {
   });
 
   test("metric layout helpers format compact vertical lines", () => {
-    expect(metricLabelWidth([{ label: "plan" }, { label: "credits" }])).toBe(7);
+    expect(metricLabelWidth([{ label: "plan" }, { label: "credits" }])).toBe(9);
     expect(formatMetricLine("plan", "prolite", 7, TEST_WIDTH)).toBe("    plan    prolite");
     expect(selectCompactMetrics([{ key: "a", label: "a", value: "1", priority: 1, compact: true }, { key: "b", label: "b", value: "2", priority: 2, compact: true }], 1)[0]?.key).toBe("b");
     expect(formatProviderTitleLine("openai", true, "prolite", TEST_WIDTH)).toContain("▶ openai");
