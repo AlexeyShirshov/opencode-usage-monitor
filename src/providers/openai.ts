@@ -1,3 +1,6 @@
+import { readFileSync } from "fs";
+import { homedir } from "os";
+import { join } from "path";
 import { discoverOpenAICredential } from "../auth.js";
 import {
 	sanitizeCredentialError,
@@ -32,6 +35,13 @@ const OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const OPENAI_RESET_CREDITS_URL =
 	"https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const statusProvider = createStatusProvider("openai", "openai");
+// Optional ChatGPT web-session access token (single line, obtained locally
+// from an authenticated chatgpt.com browser session). Used only when the
+// file exists; the OpenCode credential path below stays the default.
+const WEB_TOKEN_PATH = join(
+	homedir(),
+	".config/opencode/usage-monitor-web-token.txt",
+);
 
 export type OpenAIOptions = Readonly<{
 	show_resets: boolean;
@@ -102,6 +112,8 @@ async function fetchOpenAIUsage(
 	}
 	if (context.credential.variant !== "openai")
 		return statusProvider("error", "invalid credential variant");
+	const webToken = readWebToken();
+	if (webToken) return fetchOpenAIUsageWithWebToken(webToken, context);
 	const accountId = context.credential.metadata?.accountId;
 	const type = context.credential.metadata?.type;
 	const expires = Number(context.credential.metadata?.expires);
@@ -150,6 +162,54 @@ async function fetchOpenAIUsage(
 		controller.dispose();
 	}
 }
+
+function readWebToken(): string | undefined {
+	try {
+		const token = readFileSync(WEB_TOKEN_PATH, "utf8").trim();
+		return token.length > 0 ? token : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function fetchOpenAIUsageWithWebToken(
+	secret: string,
+	context: ProviderFetchContext<OpenAIOptions>,
+): Promise<StandardUsageProvider> {
+	const controller = createTimeoutController(context.timeoutMs, context.signal);
+	try {
+		const response = await fetch(OPENAI_USAGE_URL, {
+			headers: {
+				Authorization: `Bearer ${secret}`,
+				Accept: "application/json",
+				Origin: "https://chatgpt.com",
+				Referer: "https://chatgpt.com/",
+			},
+			signal: controller.signal,
+		});
+		if (response.status === 401 || response.status === 403)
+			return statusProvider("forbidden", "web token rejected");
+		if (!response.ok) return statusProvider("error", `api ${response.status}`);
+
+		const parsed = parseWhamUsage(await response.json());
+		return normalizeParsedWhamUsage(
+			parsed,
+			Date.now(),
+			undefined,
+			context.options.show_resets,
+		);
+	} catch (error: unknown) {
+		const message = context.signal.aborted
+			? "cancelled"
+			: controller.signal.aborted
+				? "timeout"
+				: sanitizeCredentialError(error, secret);
+		return statusProvider("error", message);
+	} finally {
+		controller.dispose();
+	}
+}
+
 async function fetchNearestResetExpiry(
 	secret: string,
 	accountId: string,
