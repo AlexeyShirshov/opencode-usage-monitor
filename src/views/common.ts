@@ -120,14 +120,17 @@ export function windowValue(window: StandardUsageWindow): string {
   const mainBase = formatCanonicalUsage(window) || formatPercent(window.percentage) || formatMoneyWindow(window) || formatUsedLimit(window) || window.budgetLabel || "n/a";
   const percent = windowPercent(window);
   const limitGlyph = verticalBarGlyph(percent);
-  const timeGlyph = verticalBarGlyph(elapsedPercent(window));
+  const elapsed = elapsedPercent(window);
+  const timeGlyph = verticalBarGlyph(elapsed);
   const reset = window.resetLabel ?? formatReset(window.resetAt);
   const suffix =
-    reset !== undefined && reset.length > 0
-      ? timeGlyph
-        ? `${timeGlyph} ${reset}`
-        : `  ${reset}`
-      : undefined;
+    elapsed !== undefined
+      ? `${timeGlyph}${formatPercent(elapsed).padStart(4)}`
+      : reset !== undefined && reset.length > 0
+        ? timeGlyph
+          ? `${timeGlyph} ${reset}`
+          : `  ${reset}`
+        : undefined;
   let main: string;
   if (percent !== undefined && window.usage?.kind === "percent") {
     main = `${limitGlyph}${mainBase.padStart(4)}`;
@@ -161,7 +164,7 @@ export function splitMetricValue(fullValue: string): { main: string; suffix?: st
   if (dotIndex === -1) return { main: fullValue };
 
   const potentialSuffix = fullValue.slice(dotIndex + 3);
-  if (/^(?:\S\s)?\s*(reset|expires)\s/.test(potentialSuffix)) {
+  if (/^(?:\S\s*)?\s*(?:(?:reset|expires)\s|\d+%$)/.test(potentialSuffix)) {
     return { main: fullValue.slice(0, dotIndex), suffix: potentialSuffix };
   }
 

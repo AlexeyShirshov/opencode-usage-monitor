@@ -51,8 +51,8 @@ describe("vertical usage view spec", () => {
 			percentage: 72,
 			resetAt: now + 331012000,
 		});
-		// limit bar left of percent, time bar left of reset
-		expect(value).toContain("▆ 72% · ▄ reset");
+		// limit bar left of percent, time bar left of elapsed-time percent
+		expect(value).toContain("▆ 72% · ▄ 45%");
 	});
 
 	test("window value shows limit fill only without a reset time", () => {
@@ -83,7 +83,7 @@ describe("vertical usage view spec", () => {
 		expect(realWindowMetric(makeWindow(70), 1).limitTone).toBe("bad");
 	});
 
-	test("calendar week window shows a time bar left of reset", () => {
+	test("calendar week window shows a time bar left of elapsed-time percent", () => {
 		const now = Date.now();
 		const value = windowValue({
 			id: "opencode-go-weekly",
@@ -94,11 +94,11 @@ describe("vertical usage view spec", () => {
 			percentage: 10,
 			resetAt: now + 302400000, // half of the week elapsed
 		});
-		// 50% elapsed -> time bar at half height left of reset
-		expect(value).toContain("▁ 10% · ▄ reset");
+		// 50% elapsed -> time bar at half height left of elapsed-time percent
+		expect(value).toContain("▁ 10% · ▄ 50%");
 	});
 
-	test("calendar billing month window shows a time bar left of reset", () => {
+	test("calendar billing month window shows a time bar left of elapsed-time percent", () => {
 		const now = Date.now();
 		const value = windowValue({
 			id: "opencode-go-monthly",
@@ -109,8 +109,8 @@ describe("vertical usage view spec", () => {
 			percentage: 5,
 			resetAt: now + 864000000, // ~10 days left of a ~month window
 		});
-		// ~66% elapsed -> time bar left of reset
-		expect(value).toContain("▁  5% · ▅ reset");
+		// ~66% elapsed -> time bar left of elapsed-time percent
+		expect(value).toMatch(/▁  5% · ▅\s*\d+%/);
 	});
 
 	test("1b. OpenAI plan and credits appear only when details are enabled", () => {
@@ -344,7 +344,7 @@ describe("vertical usage view spec", () => {
 		);
 	});
 
-	test("11b. Reset suffix is split from severity-colored metric text", () => {
+	test("11b. Elapsed-time suffix is split from severity-colored metric text", () => {
 		const lines = formatProviderMetrics(
 			providerToView(normalizeWhamUsage(openAiFixture(), nowMs() + 60_000)),
 			{ ...CONFIG_DEFAULTS, show_details: false },
@@ -353,7 +353,7 @@ describe("vertical usage view spec", () => {
 		const fiveHour = lines.find((line) => line.text.includes("5h"));
 		expect(fiveHour?.text).toContain("5h     ▁  1%");
 		expect(fiveHour?.text).not.toContain("reset");
-		expect(fiveHour?.suffix).toBe("▂ reset 4h");
+		expect(fiveHour?.suffix).toBe("▂ 20%");
 		expect(fiveHour?.limitBar?.tone).toBe("good");
 		if (fiveHour?.limitBar) {
 			expect(fiveHour.text[fiveHour.limitBar.index]).toBe("▁");
