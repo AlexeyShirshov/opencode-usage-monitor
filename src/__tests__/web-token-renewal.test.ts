@@ -72,9 +72,17 @@ describe("web token renewal session", () => {
 		expect(page.status).toBe(200);
 		const pageText = await page.text();
 		expect(pageText).toContain("chatgpt.com");
-		expect(pageText).toContain(`127.0.0.1:${session.port}/token/`);
+		// chatgpt.com's CSP (connect-src) blocks a direct fetch to
+		// 127.0.0.1:<port>/token/<secret> from the page, so the snippet
+		// must copy the token to the clipboard and the renewal page must
+		// accept a pasted token via a same-origin POST instead.
+		expect(pageText).toContain("navigator.clipboard.writeText");
+		expect(pageText).not.toContain(`127.0.0.1:${session.port}/token/`);
+		expect(pageText).toContain('id="token"');
+		expect(pageText).toContain("Save token");
 
 		const secret = session.url.split("/renew/")[1];
+		expect(pageText).toContain(`/token/${secret}`);
 		const base = `http://127.0.0.1:${session.port}`;
 
 		const wrongSecret = await fetch(`${base}/token/nope`, {
