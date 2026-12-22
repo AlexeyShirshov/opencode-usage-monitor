@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 import { validateWebToken, writeWebToken } from "./web-token.js";
@@ -270,6 +271,53 @@ function openDefaultBrowser(url: string): void {
 		child.unref();
 	};
 	trySpawn(0);
+}
+
+export type ImportClipboardOptions = Readonly<{
+	tokenPath?: string;
+	readClipboard?: () => string;
+}>;
+
+/** True on native Windows and under WSL (Windows interop available). */
+export function windowsClipboardAvailable(release: string = readOsRelease()): boolean {
+	return process.platform === "win32" || /microsoft/i.test(release);
+}
+
+function readOsRelease(): string {
+	try {
+		return readFileSync("/proc/sys/kernel/osrelease", "utf8");
+	} catch {
+		return "";
+	}
+}
+
+function defaultReadWindowsClipboard(): string {
+	const exe =
+		process.platform === "win32"
+			? "powershell.exe"
+			: "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const result = spawnSync(exe, ["-NoProfile", "-Command", "Get-Clipboard -Raw"], {
+		encoding: "utf8",
+		timeout: 15_000,
+	});
+	if (result.error) throw result.error;
+	return result.stdout ?? "";
+}
+
+/**
+ * Import a web token previously copied to the Windows clipboard (e.g. by
+ * the console snippet on chatgpt.com). This transport needs no browser
+ * connection to the local renewal server, so it also works when a system
+ * proxy or browser quirk keeps the browser from reaching loopback.
+ * Returns the token expiry in ms; throws on invalid/empty clipboard.
+ */
+export function importWebTokenFromClipboard(
+	options: ImportClipboardOptions = {},
+): number {
+	const raw = (options.readClipboard ?? defaultReadWindowsClipboard)();
+	const token = raw.trim();
+	if (!token) throw new Error("clipboard is empty");
+	return writeWebToken(token, options.tokenPath);
 }
 
 export { validateWebToken };

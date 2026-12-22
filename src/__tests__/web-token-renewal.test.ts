@@ -10,7 +10,9 @@ import {
 	writeWebToken,
 } from "../web-token.js";
 import {
+	importWebTokenFromClipboard,
 	startWebTokenRenewalSession,
+	windowsClipboardAvailable,
 	type WebTokenRenewalSession,
 } from "../web-token-renewal.js";
 
@@ -131,6 +133,39 @@ describe("web token renewal session", () => {
 
 		session.reopenBrowser();
 		expect(opened).toEqual([session.url, session.url]);
+	});
+
+	test("imports a token from the clipboard reader and rejects junk", () => {
+		const path = tempTokenPath();
+		const token = futureJwt();
+		const expiresAtMs = importWebTokenFromClipboard({
+			tokenPath: path,
+			readClipboard: () => `  ${token}\n`,
+		});
+		expect(expiresAtMs).toBeGreaterThan(Date.now());
+		expect(readFileSync(path, "utf8")).toBe(`${token}\n`);
+
+		expect(() =>
+			importWebTokenFromClipboard({
+				tokenPath: path,
+				readClipboard: () => "not a token",
+			}),
+		).toThrow("not a JWT");
+		expect(() =>
+			importWebTokenFromClipboard({
+				tokenPath: path,
+				readClipboard: () => "  ",
+			}),
+		).toThrow("clipboard is empty");
+		// Failed imports must not clobber the previously saved token.
+		expect(readFileSync(path, "utf8")).toBe(`${token}\n`);
+	});
+
+	test("detects Windows clipboard availability from the kernel release", () => {
+		expect(windowsClipboardAvailable("5.15.90.1-microsoft-standard-WSL2")).toBe(true);
+		expect(windowsClipboardAvailable("6.8.0-31-generic")).toBe(
+			process.platform === "win32",
+		);
 	});
 
 	test("activity resets the inactivity timeout", async () => {
