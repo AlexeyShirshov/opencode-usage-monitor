@@ -77,6 +77,7 @@ describe("web token renewal session", () => {
 		// 127.0.0.1:<port>/token/<secret> from the page, so the snippet
 		// must copy the token to the clipboard and the renewal page must
 		// accept a pasted token via a same-origin POST instead.
+		expect(pageText).toContain("copy(s.accessToken)");
 		expect(pageText).toContain("navigator.clipboard.writeText");
 		expect(pageText).not.toContain(`127.0.0.1:${session.port}/token/`);
 		expect(pageText).toContain('id="token"');
