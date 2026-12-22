@@ -13,7 +13,7 @@ type RuntimeConfig = Readonly<{
     fingerprint: string;
 }>;
 export declare function createRefreshGuard(): RefreshGuard;
-export declare function renderUsagePanel(config: Required<UsageMonitorConfig>, providers: Record<ProviderId, StandardUsageProvider>, collapsed: boolean, collapsedProviderIds: ReadonlySet<ProviderId>, expandedDetailIds: ReadonlySet<ProviderId>, onToggleCollapsed: () => void, onToggleProvider: (id: ProviderId) => void, onToggleDetails: (id: ProviderId) => void, theme: TextTheme, onRenewWebToken?: () => void, webTokenRenewalPending?: boolean): JSX.Element;
+export declare function renderUsagePanel(config: Required<UsageMonitorConfig>, providers: Record<ProviderId, StandardUsageProvider>, collapsed: boolean, collapsedProviderIds: ReadonlySet<ProviderId>, expandedDetailIds: ReadonlySet<ProviderId>, onToggleCollapsed: () => void, onToggleProvider: (id: ProviderId) => void, onToggleDetails: (id: ProviderId) => void, theme: TextTheme, onRenewWebToken?: () => void, webTokenRenewalPending?: boolean, webTokenRenewalUrl?: string): JSX.Element;
 export declare function toggleProviderCollapse(current: ReadonlySet<ProviderId>, clicked: ProviderId): Set<ProviderId>;
 export declare const toggleExpandedProviderId: typeof toggleProviderCollapse;
 export declare function runtimeStatesToProviders(states: readonly ProviderRuntimeState[], previous: Record<ProviderId, StandardUsageProvider>): Record<ProviderId, StandardUsageProvider>;
@@ -50,6 +50,7 @@ export type UsagePanelAccessors = Readonly<{
     onToggleProvider: (id: ProviderId) => void;
     onToggleDetails: (id: ProviderId) => void;
     getWebTokenRenewalPending?: () => boolean;
+    getWebTokenRenewalUrl?: () => string | undefined;
     onRenewWebToken?: () => void;
     getTheme: () => ResolvedThemeLike;
 }>;
@@ -65,6 +66,7 @@ export type UsagePanelRenderInput = Readonly<{
     theme: TextTheme;
     onRenewWebToken?: () => void;
     webTokenRenewalPending?: boolean;
+    webTokenRenewalUrl?: string;
 }>;
 export interface UsagePanelMountAdapter<Node> {
     createContainer(): Node;

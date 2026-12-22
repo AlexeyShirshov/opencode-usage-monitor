@@ -4137,7 +4137,7 @@ function failures(issues) {
 import { spawn } from "child_process";
 import { randomUUID as randomUUID3 } from "crypto";
 import { createServer } from "http";
-var DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+var DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 var MAX_BODY_BYTES = 16 * 1024;
 function startWebTokenRenewalSession(options = {}) {
   const secret = randomUUID3();
@@ -4147,9 +4147,14 @@ function startWebTokenRenewalSession(options = {}) {
     port: 0,
     url: "",
     ready: Promise.resolve(),
-    close: () => closeServer()
+    close: () => closeServer(),
+    reopenBrowser: () => {
+      if (!closed && session.url)
+        invokeOpener(session.url);
+    }
   };
   const server = createServer((req, res) => {
+    armTimer();
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -4202,14 +4207,30 @@ function startWebTokenRenewalSession(options = {}) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("not found");
   });
-  const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  if (typeof timer.unref === "function")
-    timer.unref();
+  let timer;
+  function armTimer() {
+    if (closed)
+      return;
+    if (timer)
+      clearTimeout(timer);
+    timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    if (typeof timer.unref === "function")
+      timer.unref();
+  }
+  armTimer();
+  function invokeOpener(url) {
+    if (options.openBrowser === false)
+      return;
+    try {
+      (options.openBrowser ?? openDefaultBrowser)(url);
+    } catch {}
+  }
   function closeServer() {
     if (closed)
       return;
     closed = true;
-    clearTimeout(timer);
+    if (timer)
+      clearTimeout(timer);
     server.close(() => {
       return;
     });
@@ -4225,11 +4246,9 @@ function startWebTokenRenewalSession(options = {}) {
         return;
       }
       session.port = address.port;
-      session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
+      session.url = `http://localhost:${address.port}/renew/${secret}`;
       if (options.openBrowser !== false) {
-        try {
-          (options.openBrowser ?? openDefaultBrowser)(session.url);
-        } catch {}
+        invokeOpener(session.url);
       }
       resolve();
     });
@@ -4263,7 +4282,7 @@ function renewalPage(snippet, bookmarklet, secret) {
     "<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below. It copies your session token to the clipboard. (chatgpt.com blocks pages from calling 127.0.0.1 directly under its Content Security Policy, so the token travels via the clipboard instead of a network request from chatgpt.com.)</p>",
     `<pre>${escapeHtml(snippet)}</pre>`,
     `<p>Or drag this bookmarklet to your bookmarks bar and click it on chatgpt.com: <a href="${escapeHtml(bookmarklet)}">Renew usage-monitor token</a></p>`,
-    "<p>3. Paste the copied token into the box below and click Save token. It is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+    "<p>3. Paste the copied token into the box below and click Save token. It is sent only to this local page (localhost), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
     `<p><textarea id="token" rows="3" cols="80" autofocus placeholder="Paste the copied web token here"></textarea></p>`,
     `<p><button id="save" type="button">Save token</button></p>`,
     `<p id="status"></p>`,
@@ -4453,7 +4472,7 @@ function createRefreshGuard() {
     }
   };
 }
-function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false) {
+function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, webTokenRenewalUrl) {
   const width = resolveWidth(config);
   const right = buildHeaderRight(providers);
   const headerLine = formatHeader(Object.keys(providers).length, right, collapsed, width, config.symbols);
@@ -4464,7 +4483,7 @@ function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, ex
     return renderPanel([header]);
   const views = orderedProviders(providers).map((provider) => providerToView(provider));
   const labelWidth = metricLabelWidth(views.flatMap((view) => view.metrics.filter((metric) => metric.key.startsWith("window-") || metric.key === "status" || metric.key === "plan")));
-  const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, labelWidth));
+  const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, webTokenRenewalUrl, labelWidth));
   return renderPanel([header, ...rows]);
 }
 function toggleProviderCollapse(current, clicked) {
@@ -4474,7 +4493,7 @@ function toggleProviderCollapse(current, clicked) {
   return new Set([...current, clicked]);
 }
 var toggleExpandedProviderId = toggleProviderCollapse;
-function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, labelWidth) {
+function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, webTokenRenewalUrl, labelWidth) {
   const width = resolveWidth(config);
   const providerCollapsed = collapsedProviderIds.has(view.id);
   if (providerCollapsed) {
@@ -4489,12 +4508,19 @@ function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailI
   const metrics = formatProviderMetricsForState(view, config, width, showDetails, labelWidth);
   const titleEl = box({ width: "100%", onMouseDown: () => onToggleProvider(view.id) }, renderLines([titleLine], theme));
   const metricEls = metrics.map((line) => box({ width: "100%", onMouseDown: () => onToggleDetails(view.id) }, renderLines([line], theme)));
+  const showRenewalUrl = webTokenRenewalPending && webTokenRenewalUrl;
   const renewEls = view.id === "openai" && onRenewWebToken && (view.status === "missing-auth" || view.status === "forbidden") ? [
     box({ width: "100%", onMouseDown: () => onRenewWebToken() }, renderLines([
       {
-        text: webTokenRenewalPending ? "waiting for web token\u2026" : "renew web token \u2197",
+        text: webTokenRenewalPending ? "waiting for web token\u2026 (click to reopen)" : "renew web token \u2197",
         severity: "normal"
-      }
+      },
+      ...showRenewalUrl ? [
+        {
+          text: webTokenRenewalUrl,
+          severity: "muted"
+        }
+      ] : []
     ], theme))
   ] : [];
   return box({ width: "100%", flexDirection: "column" }, [
@@ -4720,7 +4746,7 @@ var DEFAULT_MOUNT_ADAPTER = {
   insert: (container, accessor) => {
     insert(container, accessor);
   },
-  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme, input.onRenewWebToken, input.webTokenRenewalPending ?? false),
+  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme, input.onRenewWebToken, input.webTokenRenewalPending ?? false, input.webTokenRenewalUrl),
   renderError: (message, theme) => box({ width: "100%" }, [
     text({ fg: theme.error ?? theme.textMuted }, [
       `usage-monitor render error: ${message}`
@@ -4744,7 +4770,8 @@ function mountUsagePanel(accessors, adapter = DEFAULT_MOUNT_ADAPTER) {
         onToggleDetails: accessors.onToggleDetails,
         theme,
         onRenewWebToken: accessors.onRenewWebToken,
-        webTokenRenewalPending: accessors.getWebTokenRenewalPending?.() ?? false
+        webTokenRenewalPending: accessors.getWebTokenRenewalPending?.() ?? false,
+        webTokenRenewalUrl: accessors.getWebTokenRenewalUrl?.()
       });
     } catch (error) {
       return adapter.renderError(sanitizeError(error), theme);
@@ -4785,6 +4812,7 @@ function createUsageTuiDefinition(overrides = {}) {
       const [getCollapsedProviderIds, setCollapsedProviderIds] = createSignal(new Set);
       const [getExpandedDetailIds, setExpandedDetailIds] = createSignal(new Set);
       const [getWebTokenRenewalPending, setWebTokenRenewalPending] = createSignal(false);
+      const [getWebTokenRenewalUrl, setWebTokenRenewalUrl] = createSignal(undefined);
       let webTokenRenewal;
       let fingerprint = initialRuntime.fingerprint;
       let providerCollapseInitialized = false;
@@ -4868,21 +4896,35 @@ function createUsageTuiDefinition(overrides = {}) {
         setExpandedDetailIds(next);
       };
       const startWebTokenRenewal = () => {
-        if (disposed || webTokenRenewal)
+        if (disposed)
           return;
+        if (webTokenRenewal) {
+          webTokenRenewal.reopenBrowser();
+          return;
+        }
         setWebTokenRenewalPending(true);
-        webTokenRenewal = startWebTokenRenewalSession({
+        const session = startWebTokenRenewalSession({
           onSaved: () => {
             webTokenRenewal = undefined;
+            setWebTokenRenewalUrl(undefined);
             setWebTokenRenewalPending(false);
             if (!disposed)
               coordinator?.refreshAll();
           },
           onClose: () => {
             webTokenRenewal = undefined;
+            setWebTokenRenewalUrl(undefined);
             if (!disposed)
               setWebTokenRenewalPending(false);
           }
+        });
+        webTokenRenewal = session;
+        session.ready.then(() => {
+          if (!disposed && webTokenRenewal === session) {
+            setWebTokenRenewalUrl(session.url);
+          }
+        }, () => {
+          return;
         });
       };
       coordinator?.refreshAll();
@@ -4898,6 +4940,7 @@ function createUsageTuiDefinition(overrides = {}) {
           onToggleProvider: toggleProvider,
           onToggleDetails: toggleDetails,
           getWebTokenRenewalPending,
+          getWebTokenRenewalUrl,
           onRenewWebToken: startWebTokenRenewal,
           getTheme: () => context.theme
         })
