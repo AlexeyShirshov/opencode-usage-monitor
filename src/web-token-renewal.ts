@@ -17,9 +17,13 @@ export type WebTokenRenewalSession = {
 	url: string;
 	ready: Promise<void>;
 	close(): void;
+	/** Re-run the browser opener for `url` (e.g. the first auto-open was missed). */
+	reopenBrowser(): void;
 };
 
-const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+// Inactivity window, refreshed on every request: the user may need minutes
+// to switch to chatgpt.com, run the snippet, and come back.
+const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 
 export function startWebTokenRenewalSession(
@@ -34,9 +38,13 @@ export function startWebTokenRenewalSession(
 		url: "",
 		ready: Promise.resolve(),
 		close: () => closeServer(),
+		reopenBrowser: () => {
+			if (!closed && session.url) invokeOpener(session.url);
+		},
 	};
 
 	const server = createServer((req, res) => {
+		armTimer();
 		res.setHeader("Access-Control-Allow-Origin", "*");
 		res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 		res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -99,13 +107,30 @@ export function startWebTokenRenewalSession(
 		res.end("not found");
 	});
 
-	const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-	if (typeof timer.unref === "function") timer.unref();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	function armTimer(): void {
+		if (closed) return;
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+		if (typeof timer.unref === "function") timer.unref();
+	}
+	armTimer();
+
+	function invokeOpener(url: string): void {
+		if (options.openBrowser === false) return;
+		try {
+			(options.openBrowser ?? openDefaultBrowser)(url);
+		} catch {
+			// A failed opener must not break the renewal listener; the URL
+			// is also surfaced in the panel while the session is pending.
+		}
+	}
 
 	function closeServer(): void {
 		if (closed) return;
 		closed = true;
-		clearTimeout(timer);
+		if (timer) clearTimeout(timer);
 		server.close(() => undefined);
 		options.onClose?.();
 	}
@@ -120,14 +145,13 @@ export function startWebTokenRenewalSession(
 				return;
 			}
 			session.port = address.port;
-			session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
+			// Use the `localhost` hostname (not the 127.0.0.1 literal) in the
+			// user-facing URL: loopback hostnames are exempt from browsers'
+			// HTTPS-upgrade handling and are what WSL2 localhost forwarding
+			// expects, while the listener itself stays bound to 127.0.0.1.
+			session.url = `http://localhost:${address.port}/renew/${secret}`;
 			if (options.openBrowser !== false) {
-				try {
-					(options.openBrowser ?? openDefaultBrowser)(session.url);
-				} catch {
-					// The instructions page URL is surfaced via the panel state;
-					// a failed opener must not break the renewal listener.
-				}
+				invokeOpener(session.url);
 			}
 			resolve();
 		});
@@ -168,7 +192,7 @@ function renewalPage(snippet: string, bookmarklet: string, secret: string): stri
 		"<p>2. On that page, open DevTools Console, type <code>allow pasting</code> if asked, and paste the snippet below. It copies your session token to the clipboard. (chatgpt.com blocks pages from calling 127.0.0.1 directly under its Content Security Policy, so the token travels via the clipboard instead of a network request from chatgpt.com.)</p>",
 		`<pre>${escapeHtml(snippet)}</pre>`,
 		`<p>Or drag this bookmarklet to your bookmarks bar and click it on chatgpt.com: <a href="${escapeHtml(bookmarklet)}">Renew usage-monitor token</a></p>`,
-		"<p>3. Paste the copied token into the box below and click Save token. It is sent only to this local page (127.0.0.1), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
+		"<p>3. Paste the copied token into the box below and click Save token. It is sent only to this local page (localhost), saved to <code>~/.config/opencode/usage-monitor-web-token.txt</code>, and this server then shuts down.</p>",
 		`<p><textarea id="token" rows="3" cols="80" autofocus placeholder="Paste the copied web token here"></textarea></p>`,
 		`<p><button id="save" type="button">Save token</button></p>`,
 		`<p id="status"></p>`,

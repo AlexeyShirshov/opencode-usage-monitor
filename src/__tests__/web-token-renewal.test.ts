@@ -67,6 +67,9 @@ describe("web token renewal session", () => {
 		});
 		await session.ready;
 		expect(session.port).toBeGreaterThan(0);
+		// User-facing URL uses the localhost hostname (WSL forwarding /
+		// browser loopback handling), fetched via the renewal page path.
+		expect(session.url).toContain(`http://localhost:${session.port}/renew/`);
 
 		const page = await fetch(session.url);
 		expect(page.status).toBe(200);
@@ -115,5 +118,37 @@ describe("web token renewal session", () => {
 		session = undefined;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		await expect(fetch(renewUrl)).rejects.toThrow();
+	});
+
+	test("reopenBrowser re-runs the opener with the session URL", async () => {
+		const opened: string[] = [];
+		session = startWebTokenRenewalSession({
+			openBrowser: (url) => opened.push(url),
+		});
+		await session.ready;
+		expect(opened).toEqual([session.url]);
+
+		session.reopenBrowser();
+		expect(opened).toEqual([session.url, session.url]);
+	});
+
+	test("activity resets the inactivity timeout", async () => {
+		session = startWebTokenRenewalSession({
+			openBrowser: false,
+			timeoutMs: 300,
+		});
+		await session.ready;
+
+		const deadline = Date.now() + 550;
+		let lastStatus = 0;
+		while (Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			lastStatus = (await fetch(session.url)).status;
+			expect(lastStatus).toBe(200);
+		}
+
+		// Without further activity the session still expires on its own.
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		await expect(fetch(session.url)).rejects.toThrow();
 	});
 });
