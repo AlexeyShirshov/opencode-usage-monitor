@@ -228,44 +228,6 @@ describe("TUI runtime cutover", () => {
 		disposeRoot();
 	});
 
-	test("forwards the pending web-token renewal URL to the render input", () => {
-		let capturedUrl: string | undefined;
-		let capturedPending: boolean | undefined;
-		mountUsagePanel(
-			{
-				getConfig: () => ({ ...CONFIG_DEFAULTS }),
-				getProviders: () => ({}),
-				getCollapsed: () => false,
-				getCollapsedProviderIds: () => new Set(),
-				getExpandedDetailIds: () => new Set(),
-				onToggleCollapsed: () => undefined,
-				onToggleProvider: () => undefined,
-				onToggleDetails: () => undefined,
-				getWebTokenRenewalPending: () => true,
-				getWebTokenRenewalUrl: () =>
-					"http://localhost:45357/renew/3d388e04-8300-4000-8000-000000000000",
-				getTheme: () => theme("light"),
-			},
-			{
-				createContainer: () => ({ kind: "container" }),
-				insert: (_container, accessor) => {
-					accessor();
-				},
-				render: (input) => {
-					capturedUrl = input.webTokenRenewalUrl;
-					capturedPending = input.webTokenRenewalPending;
-					return "ok";
-				},
-				renderError: (message) => `error:${message}`,
-			},
-		);
-
-		expect(capturedPending).toBe(true);
-		expect(capturedUrl).toBe(
-			"http://localhost:45357/renew/3d388e04-8300-4000-8000-000000000000",
-		);
-	});
-
 	test("cleanup during a delayed config reload prevents late coordinator, subscription, and fetch creation", async () => {
 		const delayedRuntime = deferred<{
 			readonly config: ResolvedUsageConfigV2;

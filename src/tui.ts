@@ -107,7 +107,6 @@ export function renderUsagePanel(
 	theme: TextTheme,
 	onRenewWebToken?: () => void,
 	webTokenRenewalPending = false,
-	webTokenRenewalUrl?: string,
 ): JSX.Element {
 	const width = resolveWidth(config);
 	const right = buildHeaderRight(providers);
@@ -147,7 +146,6 @@ export function renderUsagePanel(
 			theme,
 			onRenewWebToken,
 			webTokenRenewalPending,
-			webTokenRenewalUrl,
 			labelWidth,
 		),
 	);
@@ -176,7 +174,6 @@ function renderProviderBlock(
 	theme: TextTheme,
 	onRenewWebToken?: () => void,
 	webTokenRenewalPending = false,
-	webTokenRenewalUrl?: string,
 	labelWidth?: number,
 ): JSX.Element {
 	const width = resolveWidth(config);
@@ -212,7 +209,6 @@ function renderProviderBlock(
 			renderLines([line], theme),
 		),
 	);
-	const showRenewalUrl = webTokenRenewalPending && webTokenRenewalUrl;
 	const renewEls =
 		view.id === "openai" &&
 		onRenewWebToken &&
@@ -228,14 +224,6 @@ function renderProviderBlock(
 										: "renew web token ↗",
 									severity: "normal" as const,
 								},
-								...(showRenewalUrl
-									? [
-											{
-												text: webTokenRenewalUrl,
-												severity: "muted" as const,
-											},
-										]
-									: []),
 							],
 							theme,
 						),
@@ -557,7 +545,6 @@ export type UsagePanelAccessors = Readonly<{
 	onToggleProvider: (id: ProviderId) => void;
 	onToggleDetails: (id: ProviderId) => void;
 	getWebTokenRenewalPending?: () => boolean;
-	getWebTokenRenewalUrl?: () => string | undefined;
 	onRenewWebToken?: () => void;
 	getTheme: () => ResolvedThemeLike;
 }>;
@@ -574,7 +561,6 @@ export type UsagePanelRenderInput = Readonly<{
 	theme: TextTheme;
 	onRenewWebToken?: () => void;
 	webTokenRenewalPending?: boolean;
-	webTokenRenewalUrl?: string;
 }>;
 
 export interface UsagePanelMountAdapter<Node> {
@@ -611,7 +597,6 @@ const DEFAULT_MOUNT_ADAPTER: UsagePanelMountAdapter<JSX.Element> = {
 			input.theme,
 			input.onRenewWebToken,
 			input.webTokenRenewalPending ?? false,
-			input.webTokenRenewalUrl,
 		),
 	renderError: (message, theme) =>
 		box({ width: "100%" }, [
@@ -644,7 +629,6 @@ export function mountUsagePanel<Node = JSX.Element>(
 				onRenewWebToken: accessors.onRenewWebToken,
 				webTokenRenewalPending:
 					accessors.getWebTokenRenewalPending?.() ?? false,
-				webTokenRenewalUrl: accessors.getWebTokenRenewalUrl?.(),
 			});
 		} catch (error: unknown) {
 			return adapter.renderError(sanitizeError(error), theme);
@@ -718,8 +702,6 @@ export function createUsageTuiDefinition(
 			>(new Set());
 			const [getWebTokenRenewalPending, setWebTokenRenewalPending] =
 				createSignal<boolean>(false);
-			const [getWebTokenRenewalUrl, setWebTokenRenewalUrl] =
-				createSignal<string | undefined>(undefined);
 			let webTokenRenewal: WebTokenRenewalSession | undefined;
 			let fingerprint = initialRuntime.fingerprint;
 			let providerCollapseInitialized = false;
@@ -829,28 +811,17 @@ export function createUsageTuiDefinition(
 					return;
 				}
 				setWebTokenRenewalPending(true);
-				const session = startWebTokenRenewalSession({
+				webTokenRenewal = startWebTokenRenewalSession({
 					onSaved: () => {
 						webTokenRenewal = undefined;
-						setWebTokenRenewalUrl(undefined);
 						setWebTokenRenewalPending(false);
 						if (!disposed) void coordinator?.refreshAll();
 					},
 					onClose: () => {
 						webTokenRenewal = undefined;
-						setWebTokenRenewalUrl(undefined);
 						if (!disposed) setWebTokenRenewalPending(false);
 					},
 				});
-				webTokenRenewal = session;
-				void session.ready.then(
-					() => {
-						if (!disposed && webTokenRenewal === session) {
-							setWebTokenRenewalUrl(session.url);
-						}
-					},
-					() => undefined,
-				);
 			};
 
 			void coordinator?.refreshAll();
@@ -867,7 +838,6 @@ export function createUsageTuiDefinition(
 						onToggleProvider: toggleProvider,
 						onToggleDetails: toggleDetails,
 						getWebTokenRenewalPending,
-						getWebTokenRenewalUrl,
 						onRenewWebToken: startWebTokenRenewal,
 						getTheme: () =>
 							context.theme as unknown as ResolvedThemeLike,

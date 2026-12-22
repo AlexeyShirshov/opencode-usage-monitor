@@ -67,9 +67,7 @@ describe("web token renewal session", () => {
 		});
 		await session.ready;
 		expect(session.port).toBeGreaterThan(0);
-		// User-facing URL uses the localhost hostname (WSL forwarding /
-		// browser loopback handling), fetched via the renewal page path.
-		expect(session.url).toContain(`http://localhost:${session.port}/renew/`);
+		expect(session.url).toContain(`http://127.0.0.1:${session.port}/renew/`);
 
 		const page = await fetch(session.url);
 		expect(page.status).toBe(200);
