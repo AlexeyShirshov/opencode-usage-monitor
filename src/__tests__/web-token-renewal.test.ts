@@ -79,6 +79,8 @@ describe("web token renewal session", () => {
 		// accept a pasted token via a same-origin POST instead.
 		expect(pageText).toContain("copy(s.accessToken)");
 		expect(pageText).toContain("navigator.clipboard.writeText");
+		expect(pageText).toContain("document.execCommand('copy')");
+		expect(pageText).toContain("prompt('usage-monitor: clipboard copy failed.");
 		expect(pageText).not.toContain(`127.0.0.1:${session.port}/token/`);
 		expect(pageText).toContain('id="token"');
 		expect(pageText).toContain("Save token");
