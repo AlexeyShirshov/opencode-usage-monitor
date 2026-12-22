@@ -4134,10 +4134,11 @@ function failures(issues) {
 }
 
 // src/web-token-renewal.ts
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { randomUUID as randomUUID3 } from "crypto";
+import { readFileSync as readFileSync2 } from "fs";
 import { createServer } from "http";
-var DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+var DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 var MAX_BODY_BYTES = 16 * 1024;
 function startWebTokenRenewalSession(options = {}) {
   const secret = randomUUID3();
@@ -4147,9 +4148,14 @@ function startWebTokenRenewalSession(options = {}) {
     port: 0,
     url: "",
     ready: Promise.resolve(),
-    close: () => closeServer()
+    close: () => closeServer(),
+    reopenBrowser: () => {
+      if (!closed && session.url)
+        invokeOpener(session.url);
+    }
   };
   const server = createServer((req, res) => {
+    armTimer();
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -4202,14 +4208,30 @@ function startWebTokenRenewalSession(options = {}) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("not found");
   });
-  const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  if (typeof timer.unref === "function")
-    timer.unref();
+  let timer;
+  function armTimer() {
+    if (closed)
+      return;
+    if (timer)
+      clearTimeout(timer);
+    timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    if (typeof timer.unref === "function")
+      timer.unref();
+  }
+  armTimer();
+  function invokeOpener(url) {
+    if (options.openBrowser === false)
+      return;
+    try {
+      (options.openBrowser ?? openDefaultBrowser)(url);
+    } catch {}
+  }
   function closeServer() {
     if (closed)
       return;
     closed = true;
-    clearTimeout(timer);
+    if (timer)
+      clearTimeout(timer);
     server.close(() => {
       return;
     });
@@ -4227,9 +4249,7 @@ function startWebTokenRenewalSession(options = {}) {
       session.port = address.port;
       session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
       if (options.openBrowser !== false) {
-        try {
-          (options.openBrowser ?? openDefaultBrowser)(session.url);
-        } catch {}
+        invokeOpener(session.url);
       }
       resolve();
     });
@@ -4245,10 +4265,27 @@ function renewSnippet() {
     "    return;",
     "  }",
     "  try {",
-    "    await navigator.clipboard.writeText(s.accessToken);",
+    "    // DevTools console copy() bypasses the page-focus requirement that",
+    "    // makes navigator.clipboard fail with 'Document is not focused'.",
+    "    if (typeof copy === 'function') {",
+    "      copy(s.accessToken);",
+    "    } else {",
+    "      await navigator.clipboard.writeText(s.accessToken);",
+    "    }",
     "    alert('usage-monitor web token copied to clipboard. Paste it into the renewal page and click Save token.');",
     "  } catch {",
-    "    prompt('usage-monitor: clipboard copy failed. Copy this web token, then paste it into the renewal page:', s.accessToken);",
+    "    const ta = document.createElement('textarea');",
+    "    ta.value = s.accessToken;",
+    "    document.body.appendChild(ta);",
+    "    ta.focus();",
+    "    ta.select();",
+    "    const copied = document.execCommand('copy');",
+    "    ta.remove();",
+    "    if (copied) {",
+    "      alert('usage-monitor web token copied to clipboard. Paste it into the renewal page and click Save token.');",
+    "    } else {",
+    "      prompt('usage-monitor: clipboard copy failed. Copy this web token, then paste it into the renewal page:', s.accessToken);",
+    "    }",
     "  }",
     "})();"
   ].join(`
@@ -4316,6 +4353,33 @@ function openDefaultBrowser(url) {
     child.unref();
   };
   trySpawn(0);
+}
+function windowsClipboardAvailable(release = readOsRelease()) {
+  return process.platform === "win32" || /microsoft/i.test(release);
+}
+function readOsRelease() {
+  try {
+    return readFileSync2("/proc/sys/kernel/osrelease", "utf8");
+  } catch {
+    return "";
+  }
+}
+function defaultReadWindowsClipboard() {
+  const exe = process.platform === "win32" ? "powershell.exe" : "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+  const result = spawnSync(exe, ["-NoProfile", "-Command", "Get-Clipboard -Raw"], {
+    encoding: "utf8",
+    timeout: 15000
+  });
+  if (result.error)
+    throw result.error;
+  return result.stdout ?? "";
+}
+function importWebTokenFromClipboard(options = {}) {
+  const raw = (options.readClipboard ?? defaultReadWindowsClipboard)();
+  const token = raw.trim();
+  if (!token)
+    throw new Error("clipboard is empty");
+  return writeWebToken(token, options.tokenPath);
 }
 
 // src/auth-v2.ts
@@ -4453,7 +4517,7 @@ function createRefreshGuard() {
     }
   };
 }
-function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false) {
+function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, expandedDetailIds, onToggleCollapsed, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, canImportWebTokenFromClipboard = false, onImportWebTokenFromClipboard) {
   const width = resolveWidth(config);
   const right = buildHeaderRight(providers);
   const headerLine = formatHeader(Object.keys(providers).length, right, collapsed, width, config.symbols);
@@ -4464,7 +4528,7 @@ function renderUsagePanel(config, providers, collapsed, collapsedProviderIds, ex
     return renderPanel([header]);
   const views = orderedProviders(providers).map((provider) => providerToView(provider));
   const labelWidth = metricLabelWidth(views.flatMap((view) => view.metrics.filter((metric) => metric.key.startsWith("window-") || metric.key === "status" || metric.key === "plan")));
-  const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, labelWidth));
+  const rows = views.map((view) => renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending, canImportWebTokenFromClipboard, onImportWebTokenFromClipboard, labelWidth));
   return renderPanel([header, ...rows]);
 }
 function toggleProviderCollapse(current, clicked) {
@@ -4474,7 +4538,7 @@ function toggleProviderCollapse(current, clicked) {
   return new Set([...current, clicked]);
 }
 var toggleExpandedProviderId = toggleProviderCollapse;
-function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, labelWidth) {
+function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailIds, onToggleProvider, onToggleDetails, theme, onRenewWebToken, webTokenRenewalPending = false, canImportWebTokenFromClipboard = false, onImportWebTokenFromClipboard, labelWidth) {
   const width = resolveWidth(config);
   const providerCollapsed = collapsedProviderIds.has(view.id);
   if (providerCollapsed) {
@@ -4489,13 +4553,25 @@ function renderProviderBlock(view, config, collapsedProviderIds, expandedDetailI
   const metrics = formatProviderMetricsForState(view, config, width, showDetails, labelWidth);
   const titleEl = box({ width: "100%", onMouseDown: () => onToggleProvider(view.id) }, renderLines([titleLine], theme));
   const metricEls = metrics.map((line) => box({ width: "100%", onMouseDown: () => onToggleDetails(view.id) }, renderLines([line], theme)));
-  const renewEls = view.id === "openai" && onRenewWebToken && (view.status === "missing-auth" || view.status === "forbidden") ? [
+  const showRenewActions = view.id === "openai" && onRenewWebToken && (view.status === "missing-auth" || view.status === "forbidden");
+  const renewEls = showRenewActions ? [
     box({ width: "100%", onMouseDown: () => onRenewWebToken() }, renderLines([
       {
-        text: webTokenRenewalPending ? "waiting for web token\u2026" : "renew web token \u2197",
+        text: webTokenRenewalPending ? "waiting for web token\u2026 (click to reopen)" : "renew web token \u2197",
         severity: "normal"
       }
-    ], theme))
+    ], theme)),
+    ...canImportWebTokenFromClipboard && onImportWebTokenFromClipboard ? [
+      box({
+        width: "100%",
+        onMouseDown: () => onImportWebTokenFromClipboard()
+      }, renderLines([
+        {
+          text: "import token from clipboard \u2197",
+          severity: "normal"
+        }
+      ], theme))
+    ] : []
   ] : [];
   return box({ width: "100%", flexDirection: "column" }, [
     titleEl,
@@ -4720,7 +4796,7 @@ var DEFAULT_MOUNT_ADAPTER = {
   insert: (container, accessor) => {
     insert(container, accessor);
   },
-  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme, input.onRenewWebToken, input.webTokenRenewalPending ?? false),
+  render: (input) => renderUsagePanel(input.config, input.providers, input.collapsed, input.collapsedProviderIds, input.expandedDetailIds, input.onToggleCollapsed, input.onToggleProvider, input.onToggleDetails, input.theme, input.onRenewWebToken, input.webTokenRenewalPending ?? false, input.canImportWebTokenFromClipboard ?? false, input.onImportWebTokenFromClipboard),
   renderError: (message, theme) => box({ width: "100%" }, [
     text({ fg: theme.error ?? theme.textMuted }, [
       `usage-monitor render error: ${message}`
@@ -4744,7 +4820,9 @@ function mountUsagePanel(accessors, adapter = DEFAULT_MOUNT_ADAPTER) {
         onToggleDetails: accessors.onToggleDetails,
         theme,
         onRenewWebToken: accessors.onRenewWebToken,
-        webTokenRenewalPending: accessors.getWebTokenRenewalPending?.() ?? false
+        webTokenRenewalPending: accessors.getWebTokenRenewalPending?.() ?? false,
+        canImportWebTokenFromClipboard: accessors.canImportWebTokenFromClipboard ?? false,
+        onImportWebTokenFromClipboard: accessors.onImportWebTokenFromClipboard
       });
     } catch (error) {
       return adapter.renderError(sanitizeError(error), theme);
@@ -4868,8 +4946,12 @@ function createUsageTuiDefinition(overrides = {}) {
         setExpandedDetailIds(next);
       };
       const startWebTokenRenewal = () => {
-        if (disposed || webTokenRenewal)
+        if (disposed)
           return;
+        if (webTokenRenewal) {
+          webTokenRenewal.reopenBrowser();
+          return;
+        }
         setWebTokenRenewalPending(true);
         webTokenRenewal = startWebTokenRenewalSession({
           onSaved: () => {
@@ -4885,6 +4967,28 @@ function createUsageTuiDefinition(overrides = {}) {
           }
         });
       };
+      const importClipboardToken = () => {
+        if (disposed)
+          return;
+        try {
+          const expiresAtMs = importWebTokenFromClipboard();
+          webTokenRenewal?.close();
+          webTokenRenewal = undefined;
+          setWebTokenRenewalPending(false);
+          coordinator?.refreshAll();
+          context.ui.toast.show({
+            title: "Usage Monitor",
+            message: `Web token imported (expires ${new Date(expiresAtMs).toISOString()})`,
+            variant: "success"
+          });
+        } catch (error) {
+          context.ui.toast.show({
+            title: "Usage Monitor",
+            message: `Clipboard import failed: ${sanitizeError(error)}`,
+            variant: "error"
+          });
+        }
+      };
       coordinator?.refreshAll();
       const unregisterSlot = context.ui.slot({
         append: "sidebar.content",
@@ -4898,6 +5002,8 @@ function createUsageTuiDefinition(overrides = {}) {
           onToggleProvider: toggleProvider,
           onToggleDetails: toggleDetails,
           getWebTokenRenewalPending,
+          canImportWebTokenFromClipboard: windowsClipboardAvailable(),
+          onImportWebTokenFromClipboard: importClipboardToken,
           onRenewWebToken: startWebTokenRenewal,
           getTheme: () => context.theme
         })

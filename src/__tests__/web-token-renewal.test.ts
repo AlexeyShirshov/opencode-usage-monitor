@@ -10,7 +10,9 @@ import {
 	writeWebToken,
 } from "../web-token.js";
 import {
+	importWebTokenFromClipboard,
 	startWebTokenRenewalSession,
+	windowsClipboardAvailable,
 	type WebTokenRenewalSession,
 } from "../web-token-renewal.js";
 
@@ -67,6 +69,7 @@ describe("web token renewal session", () => {
 		});
 		await session.ready;
 		expect(session.port).toBeGreaterThan(0);
+		expect(session.url).toContain(`http://127.0.0.1:${session.port}/renew/`);
 
 		const page = await fetch(session.url);
 		expect(page.status).toBe(200);
@@ -76,7 +79,10 @@ describe("web token renewal session", () => {
 		// 127.0.0.1:<port>/token/<secret> from the page, so the snippet
 		// must copy the token to the clipboard and the renewal page must
 		// accept a pasted token via a same-origin POST instead.
+		expect(pageText).toContain("copy(s.accessToken)");
 		expect(pageText).toContain("navigator.clipboard.writeText");
+		expect(pageText).toContain("document.execCommand('copy')");
+		expect(pageText).toContain("prompt('usage-monitor: clipboard copy failed.");
 		expect(pageText).not.toContain(`127.0.0.1:${session.port}/token/`);
 		expect(pageText).toContain('id="token"');
 		expect(pageText).toContain("Save token");
@@ -115,5 +121,70 @@ describe("web token renewal session", () => {
 		session = undefined;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		await expect(fetch(renewUrl)).rejects.toThrow();
+	});
+
+	test("reopenBrowser re-runs the opener with the session URL", async () => {
+		const opened: string[] = [];
+		session = startWebTokenRenewalSession({
+			openBrowser: (url) => opened.push(url),
+		});
+		await session.ready;
+		expect(opened).toEqual([session.url]);
+
+		session.reopenBrowser();
+		expect(opened).toEqual([session.url, session.url]);
+	});
+
+	test("imports a token from the clipboard reader and rejects junk", () => {
+		const path = tempTokenPath();
+		const token = futureJwt();
+		const expiresAtMs = importWebTokenFromClipboard({
+			tokenPath: path,
+			readClipboard: () => `  ${token}\n`,
+		});
+		expect(expiresAtMs).toBeGreaterThan(Date.now());
+		expect(readFileSync(path, "utf8")).toBe(`${token}\n`);
+
+		expect(() =>
+			importWebTokenFromClipboard({
+				tokenPath: path,
+				readClipboard: () => "not a token",
+			}),
+		).toThrow("not a JWT");
+		expect(() =>
+			importWebTokenFromClipboard({
+				tokenPath: path,
+				readClipboard: () => "  ",
+			}),
+		).toThrow("clipboard is empty");
+		// Failed imports must not clobber the previously saved token.
+		expect(readFileSync(path, "utf8")).toBe(`${token}\n`);
+	});
+
+	test("detects Windows clipboard availability from the kernel release", () => {
+		expect(windowsClipboardAvailable("5.15.90.1-microsoft-standard-WSL2")).toBe(true);
+		expect(windowsClipboardAvailable("6.8.0-31-generic")).toBe(
+			process.platform === "win32",
+		);
+	});
+
+	test("activity resets the inactivity timeout", async () => {
+		session = startWebTokenRenewalSession({
+			openBrowser: false,
+			timeoutMs: 300,
+		});
+		await session.ready;
+
+		const deadline = Date.now() + 550;
+		let lastStatus = 0;
+		while (Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			lastStatus = (await fetch(session.url)).status;
+			expect(lastStatus).toBe(200);
+		}
+
+		// Without further activity the session still expires on its own.
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		await expect(fetch(session.url)).rejects.toThrow();
 	});
 });

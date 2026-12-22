@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 import { validateWebToken, writeWebToken } from "./web-token.js";
@@ -17,9 +18,13 @@ export type WebTokenRenewalSession = {
 	url: string;
 	ready: Promise<void>;
 	close(): void;
+	/** Re-run the browser opener for `url` (e.g. the first auto-open was missed). */
+	reopenBrowser(): void;
 };
 
-const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+// Inactivity window, refreshed on every request: the user may need minutes
+// to switch to chatgpt.com, run the snippet, and come back.
+const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 
 export function startWebTokenRenewalSession(
@@ -34,9 +39,13 @@ export function startWebTokenRenewalSession(
 		url: "",
 		ready: Promise.resolve(),
 		close: () => closeServer(),
+		reopenBrowser: () => {
+			if (!closed && session.url) invokeOpener(session.url);
+		},
 	};
 
 	const server = createServer((req, res) => {
+		armTimer();
 		res.setHeader("Access-Control-Allow-Origin", "*");
 		res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 		res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -99,13 +108,30 @@ export function startWebTokenRenewalSession(
 		res.end("not found");
 	});
 
-	const timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-	if (typeof timer.unref === "function") timer.unref();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	function armTimer(): void {
+		if (closed) return;
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(() => closeServer(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+		if (typeof timer.unref === "function") timer.unref();
+	}
+	armTimer();
+
+	function invokeOpener(url: string): void {
+		if (options.openBrowser === false) return;
+		try {
+			(options.openBrowser ?? openDefaultBrowser)(url);
+		} catch {
+			// A failed opener must not break the renewal listener; clicking
+			// the pending panel line re-runs the opener for this session.
+		}
+	}
 
 	function closeServer(): void {
 		if (closed) return;
 		closed = true;
-		clearTimeout(timer);
+		if (timer) clearTimeout(timer);
 		server.close(() => undefined);
 		options.onClose?.();
 	}
@@ -122,12 +148,7 @@ export function startWebTokenRenewalSession(
 			session.port = address.port;
 			session.url = `http://127.0.0.1:${address.port}/renew/${secret}`;
 			if (options.openBrowser !== false) {
-				try {
-					(options.openBrowser ?? openDefaultBrowser)(session.url);
-				} catch {
-					// The instructions page URL is surfaced via the panel state;
-					// a failed opener must not break the renewal listener.
-				}
+				invokeOpener(session.url);
 			}
 			resolve();
 		});
@@ -150,10 +171,27 @@ function renewSnippet(): string {
 		"    return;",
 		"  }",
 		"  try {",
-		"    await navigator.clipboard.writeText(s.accessToken);",
+		"    // DevTools console copy() bypasses the page-focus requirement that",
+		"    // makes navigator.clipboard fail with 'Document is not focused'.",
+		"    if (typeof copy === 'function') {",
+		"      copy(s.accessToken);",
+		"    } else {",
+		"      await navigator.clipboard.writeText(s.accessToken);",
+		"    }",
 		"    alert('usage-monitor web token copied to clipboard. Paste it into the renewal page and click Save token.');",
 		"  } catch {",
-		"    prompt('usage-monitor: clipboard copy failed. Copy this web token, then paste it into the renewal page:', s.accessToken);",
+		"    const ta = document.createElement('textarea');",
+		"    ta.value = s.accessToken;",
+		"    document.body.appendChild(ta);",
+		"    ta.focus();",
+		"    ta.select();",
+		"    const copied = document.execCommand('copy');",
+		"    ta.remove();",
+		"    if (copied) {",
+		"      alert('usage-monitor web token copied to clipboard. Paste it into the renewal page and click Save token.');",
+		"    } else {",
+		"      prompt('usage-monitor: clipboard copy failed. Copy this web token, then paste it into the renewal page:', s.accessToken);",
+		"    }",
 		"  }",
 		"})();",
 	].join("\n");
@@ -233,6 +271,53 @@ function openDefaultBrowser(url: string): void {
 		child.unref();
 	};
 	trySpawn(0);
+}
+
+export type ImportClipboardOptions = Readonly<{
+	tokenPath?: string;
+	readClipboard?: () => string;
+}>;
+
+/** True on native Windows and under WSL (Windows interop available). */
+export function windowsClipboardAvailable(release: string = readOsRelease()): boolean {
+	return process.platform === "win32" || /microsoft/i.test(release);
+}
+
+function readOsRelease(): string {
+	try {
+		return readFileSync("/proc/sys/kernel/osrelease", "utf8");
+	} catch {
+		return "";
+	}
+}
+
+function defaultReadWindowsClipboard(): string {
+	const exe =
+		process.platform === "win32"
+			? "powershell.exe"
+			: "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const result = spawnSync(exe, ["-NoProfile", "-Command", "Get-Clipboard -Raw"], {
+		encoding: "utf8",
+		timeout: 15_000,
+	});
+	if (result.error) throw result.error;
+	return result.stdout ?? "";
+}
+
+/**
+ * Import a web token previously copied to the Windows clipboard (e.g. by
+ * the console snippet on chatgpt.com). This transport needs no browser
+ * connection to the local renewal server, so it also works when a system
+ * proxy or browser quirk keeps the browser from reaching loopback.
+ * Returns the token expiry in ms; throws on invalid/empty clipboard.
+ */
+export function importWebTokenFromClipboard(
+	options: ImportClipboardOptions = {},
+): number {
+	const raw = (options.readClipboard ?? defaultReadWindowsClipboard)();
+	const token = raw.trim();
+	if (!token) throw new Error("clipboard is empty");
+	return writeWebToken(token, options.tokenPath);
 }
 
 export { validateWebToken };

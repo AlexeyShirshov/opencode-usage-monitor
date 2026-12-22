@@ -29,7 +29,9 @@ import {
 } from "./refresh.js";
 import { readUsageConfigV2 } from "./runtime-config.js";
 import {
+	importWebTokenFromClipboard,
 	startWebTokenRenewalSession,
+	windowsClipboardAvailable,
 	type WebTokenRenewalSession,
 } from "./web-token-renewal.js";
 import { sanitizeError } from "./sanitize.js";
@@ -107,6 +109,8 @@ export function renderUsagePanel(
 	theme: TextTheme,
 	onRenewWebToken?: () => void,
 	webTokenRenewalPending = false,
+	canImportWebTokenFromClipboard = false,
+	onImportWebTokenFromClipboard?: () => void,
 ): JSX.Element {
 	const width = resolveWidth(config);
 	const right = buildHeaderRight(providers);
@@ -146,6 +150,8 @@ export function renderUsagePanel(
 			theme,
 			onRenewWebToken,
 			webTokenRenewalPending,
+			canImportWebTokenFromClipboard,
+			onImportWebTokenFromClipboard,
 			labelWidth,
 		),
 	);
@@ -174,6 +180,8 @@ function renderProviderBlock(
 	theme: TextTheme,
 	onRenewWebToken?: () => void,
 	webTokenRenewalPending = false,
+	canImportWebTokenFromClipboard = false,
+	onImportWebTokenFromClipboard?: () => void,
 	labelWidth?: number,
 ): JSX.Element {
 	const width = resolveWidth(config);
@@ -209,27 +217,47 @@ function renderProviderBlock(
 			renderLines([line], theme),
 		),
 	);
-	const renewEls =
+	const showRenewActions =
 		view.id === "openai" &&
 		onRenewWebToken &&
-		(view.status === "missing-auth" || view.status === "forbidden")
-			? [
-					box(
-						{ width: "100%", onMouseDown: () => onRenewWebToken() },
-						renderLines(
-							[
-								{
-									text: webTokenRenewalPending
-										? "waiting for web token…"
-										: "renew web token ↗",
-									severity: "normal" as const,
-								},
-							],
-							theme,
-						),
+		(view.status === "missing-auth" || view.status === "forbidden");
+	const renewEls = showRenewActions
+		? [
+				box(
+					{ width: "100%", onMouseDown: () => onRenewWebToken() },
+					renderLines(
+						[
+							{
+								text: webTokenRenewalPending
+									? "waiting for web token… (click to reopen)"
+									: "renew web token ↗",
+								severity: "normal" as const,
+							},
+						],
+						theme,
 					),
-				]
-			: [];
+				),
+				...(canImportWebTokenFromClipboard && onImportWebTokenFromClipboard
+					? [
+							box(
+								{
+									width: "100%",
+									onMouseDown: () => onImportWebTokenFromClipboard(),
+								},
+								renderLines(
+									[
+										{
+											text: "import token from clipboard ↗",
+											severity: "normal" as const,
+										},
+									],
+									theme,
+								),
+							),
+						]
+					: []),
+			]
+		: [];
 
 	return box({ width: "100%", flexDirection: "column" }, [
 		titleEl,
@@ -545,6 +573,8 @@ export type UsagePanelAccessors = Readonly<{
 	onToggleProvider: (id: ProviderId) => void;
 	onToggleDetails: (id: ProviderId) => void;
 	getWebTokenRenewalPending?: () => boolean;
+	canImportWebTokenFromClipboard?: boolean;
+	onImportWebTokenFromClipboard?: () => void;
 	onRenewWebToken?: () => void;
 	getTheme: () => ResolvedThemeLike;
 }>;
@@ -561,6 +591,8 @@ export type UsagePanelRenderInput = Readonly<{
 	theme: TextTheme;
 	onRenewWebToken?: () => void;
 	webTokenRenewalPending?: boolean;
+	canImportWebTokenFromClipboard?: boolean;
+	onImportWebTokenFromClipboard?: () => void;
 }>;
 
 export interface UsagePanelMountAdapter<Node> {
@@ -597,6 +629,8 @@ const DEFAULT_MOUNT_ADAPTER: UsagePanelMountAdapter<JSX.Element> = {
 			input.theme,
 			input.onRenewWebToken,
 			input.webTokenRenewalPending ?? false,
+			input.canImportWebTokenFromClipboard ?? false,
+			input.onImportWebTokenFromClipboard,
 		),
 	renderError: (message, theme) =>
 		box({ width: "100%" }, [
@@ -629,6 +663,10 @@ export function mountUsagePanel<Node = JSX.Element>(
 				onRenewWebToken: accessors.onRenewWebToken,
 				webTokenRenewalPending:
 					accessors.getWebTokenRenewalPending?.() ?? false,
+				canImportWebTokenFromClipboard:
+					accessors.canImportWebTokenFromClipboard ?? false,
+				onImportWebTokenFromClipboard:
+					accessors.onImportWebTokenFromClipboard,
 			});
 		} catch (error: unknown) {
 			return adapter.renderError(sanitizeError(error), theme);
@@ -803,7 +841,13 @@ export function createUsageTuiDefinition(
 				setExpandedDetailIds(next);
 			};
 			const startWebTokenRenewal = (): void => {
-				if (disposed || webTokenRenewal) return;
+				if (disposed) return;
+				// A click while pending re-opens the renewal page instead of
+				// starting a second session (first auto-open may have been missed).
+				if (webTokenRenewal) {
+					webTokenRenewal.reopenBrowser();
+					return;
+				}
 				setWebTokenRenewalPending(true);
 				webTokenRenewal = startWebTokenRenewalSession({
 					onSaved: () => {
@@ -816,6 +860,31 @@ export function createUsageTuiDefinition(
 						if (!disposed) setWebTokenRenewalPending(false);
 					},
 				});
+			};
+
+			// Clipboard transport: needs no browser connection to the local
+			// renewal server, so it works behind system proxies that keep
+			// browsers from reaching loopback (Windows/WSL only).
+			const importClipboardToken = (): void => {
+				if (disposed) return;
+				try {
+					const expiresAtMs = importWebTokenFromClipboard();
+					webTokenRenewal?.close();
+					webTokenRenewal = undefined;
+					setWebTokenRenewalPending(false);
+					void coordinator?.refreshAll();
+					context.ui.toast.show({
+						title: "Usage Monitor",
+						message: `Web token imported (expires ${new Date(expiresAtMs).toISOString()})`,
+						variant: "success",
+					});
+				} catch (error: unknown) {
+					context.ui.toast.show({
+						title: "Usage Monitor",
+						message: `Clipboard import failed: ${sanitizeError(error)}`,
+						variant: "error",
+					});
+				}
 			};
 
 			void coordinator?.refreshAll();
@@ -832,6 +901,8 @@ export function createUsageTuiDefinition(
 						onToggleProvider: toggleProvider,
 						onToggleDetails: toggleDetails,
 						getWebTokenRenewalPending,
+						canImportWebTokenFromClipboard: windowsClipboardAvailable(),
+						onImportWebTokenFromClipboard: importClipboardToken,
 						onRenewWebToken: startWebTokenRenewal,
 						getTheme: () =>
 							context.theme as unknown as ResolvedThemeLike,
