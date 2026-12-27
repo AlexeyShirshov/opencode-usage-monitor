@@ -37,7 +37,7 @@ describe("vertical usage view spec", () => {
 		expect(rendered).not.toContain("plan");
 		expect(rendered).not.toContain("credits");
 		expect(rendered).toContain("5h     ▁  1%");
-		expect(rendered).toContain("week     0%");
+		expect(rendered).toContain("week      0%");
 	});
 
 	test("window value appends limit and elapsed-time vertical bars", () => {

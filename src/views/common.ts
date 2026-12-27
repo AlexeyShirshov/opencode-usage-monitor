@@ -125,7 +125,7 @@ export function windowValue(window: StandardUsageWindow): string {
   const reset = window.resetLabel ?? formatReset(window.resetAt);
   const suffix =
     elapsed !== undefined
-      ? `${timeGlyph}${formatPercent(elapsed).padStart(4)}`
+      ? `${timeGlyph || " "}${formatPercent(elapsed).padStart(4)}`
       : reset !== undefined && reset.length > 0
         ? timeGlyph
           ? `${timeGlyph} ${reset}`
@@ -133,7 +133,7 @@ export function windowValue(window: StandardUsageWindow): string {
         : undefined;
   let main: string;
   if (percent !== undefined && window.usage?.kind === "percent") {
-    main = `${limitGlyph}${mainBase.padStart(4)}`;
+    main = `${limitGlyph || " "}${mainBase.padStart(4)}`;
   } else {
     main = limitGlyph ? `${limitGlyph} ${mainBase}` : mainBase;
   }
